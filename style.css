@@ -1,0 +1,15 @@
+@font-face{font-family:Onest;font-weight:100 900;src:url(onest-latin-wght-normal.woff2)}
+*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font:450 18px/1.6 Onest,system-ui,sans-serif}
+header,main,footer{width:min(1080px,100% - 40px);margin-inline:auto}header{display:flex;align-items:center;gap:22px;padding:18px 0;flex-wrap:wrap}
+header a:first-child{display:flex;align-items:center;gap:11px;font-weight:700;font-size:19px;margin-right:auto;text-decoration:none}header img{width:38px;border-radius:9px;display:block}
+a{color:#fff;text-underline-offset:4px;text-decoration-color:#777}h1{font-size:clamp(42px,7vw,80px);line-height:1.02;letter-spacing:-.04em;margin:0;text-wrap:balance}
+h2{font-size:clamp(26px,3.4vw,36px);letter-spacing:-.025em;line-height:1.12;margin:0 0 10px}p{margin:0 0 16px;max-width:65ch}
+.hero{background:#2f6bff;border-radius:36px;padding:clamp(28px,5vw,64px) clamp(24px,5vw,64px) 0;display:grid;grid-template-columns:1.25fr 1fr;gap:40px;overflow:hidden}
+.hero p{font-size:20px;margin:22px 0 30px}.hero img{width:100%;max-width:340px;justify-self:center;border-radius:38px 38px 0 0;display:block;align-self:end;border:8px solid #000;border-bottom:0}
+.rows{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 80px}.rows div{border-radius:28px;padding:28px}.rows p{margin:0}
+.a{background:#ff8420;color:#000}.b{background:#8f4dff}.c{background:#ff6aa8;color:#000}
+table{width:100%;border-collapse:collapse;margin:18px 0 12px}th,td{text-align:left;padding:13px 10px 13px 0;border-bottom:1px solid #2c2e30}th{font-weight:650}.scroll{overflow-x:auto}
+.text{max-width:70ch;padding:40px 0 60px}.text h1{font-size:clamp(38px,6vw,60px);margin-bottom:24px}.text h2{font-size:25px;margin-top:40px}li{margin-bottom:8px}
+.btn{display:inline-block;background:#fff;color:#000;border-radius:15px;padding:14px 24px;font-weight:650;text-decoration:none}
+footer{border-top:1px solid #2c2e30;padding:26px 0 50px;color:#a5a9ad;font-size:15px;display:flex;gap:22px;flex-wrap:wrap}footer span{margin-right:auto}
+@media(max-width:800px){.hero,.rows{grid-template-columns:1fr}}:focus-visible{outline:3px solid #fff;outline-offset:3px}
