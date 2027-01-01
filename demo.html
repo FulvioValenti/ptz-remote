@@ -121,6 +121,11 @@ body[data-view=scenes] #scenes, body[data-view=sound] #sound, body[data-view=set
 @keyframes sheen { to { transform: translateX(100%); } }
 .preset.save { flex-basis: 74px; align-items: center; justify-content: center; text-align: center; font-size: 14px; line-height: 1.15; padding: 4px; color: var(--ink); }
 #presets.saving .save { background: #fff; color: #000; }
+.preset.match { flex-basis: 104px; } .preset.tour { flex-basis: 84px; color: #fff; }
+.listen { display: flex; align-items: center; color: var(--dim); font-size: 14px; margin-bottom: 12px; }
+.listen::before { content: ""; width: 10px; height: 10px; margin-right: 10px; border-radius: 50%; background: var(--cam); animation: hear 1.4s ease-in-out infinite; }
+@keyframes hear { 50% { transform: scale(.55); opacity: .5; } }
+.pick { margin-top: 10px; }
 #presets.saving .preset:not(.save) { box-shadow: inset 0 0 0 2px var(--cam); }
 
 #hands { flex: 1 1 200px; min-height: 130px; display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 12px; }
@@ -213,8 +218,9 @@ body.solo #stream, body.solo #record, body.solo #nav [data-go=sound] { display: 
 .layer.on, .choices button.on { background: #fff; color: #000; font-weight: 650; }
 .auto { min-height: 54px; line-height: 1.25; } .auto.on { background: var(--next); color: #000; font-weight: 650; }
 #nav button { position: relative; } #nav .new::after { content: ""; position: absolute; top: 7px; left: calc(50% + 11px); width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px var(--panel); }
-.looking::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 10px; vertical-align: -1px; border-radius: 50%; border: 2.5px solid var(--key-hi); border-top-color: #fff; animation: turn .8s linear infinite; }
-@keyframes turn { to { transform: rotate(1turn); } }
+.looking::before { content: ""; width: 18px; height: 18px; margin-right: 10px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--key-hi); border-top-color: #fff; animation: spin .8s linear infinite; }
+.looking { display: flex; align-items: center; }
+@keyframes spin { to { transform: rotate(1turn); } }
 
 .health { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 4px 2px 12px; color: var(--dim); font-size: 14px; } .health b { color: var(--ink); font-weight: 650; margin-right: 5px; font-variant-numeric: tabular-nums; }
 .choices.n4x { grid-template-columns: repeat(4, 1fr); }
@@ -360,6 +366,16 @@ dialog h3 { margin: 20px 0 0; }
 #nav { -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); }
 /* people who asked for solid surfaces get them */
 @media (prefers-reduced-transparency: reduce) { :root { --panel: #16191f; --key: #252a31; --key-hi: #3a414b; } .out, #lockBtn, #nav, dialog, #glideBtn { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+/* with Apple's glass above it, the page itself goes quiet: flat surfaces, no imitation */
+.apple { --rim: 0 0 0 0 transparent; --panel: rgb(118 118 128 / .2); --key: rgb(118 118 128 / .28); --key-hi: rgb(150 150 160 / .4); }
+.apple body { --navH: calc(var(--bar, 84px) - max(0px, var(--ib) - 12px) + 4px); font-family: -apple-system, system-ui, sans-serif; }
+.apple .out, .apple #lockBtn, .apple #nav, .apple #glideBtn { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.apple dialog { background: rgb(28 28 32 / .82); }
+.apple #speed { min-height: 50px; }
+.apple #glideBtn { min-width: 102px; min-height: 42px; }
+.news > div + div { margin-top: 16px; } .news h3 { font-size: 16px; margin: 0; } .news p { margin: 3px 0 0; }
+.news { margin-top: 12px; } .listen ~ .wide, .quiet + .wide { margin-top: 14px; }
 </style>
 </head>
 <body data-view="camera">
@@ -1822,6 +1838,46 @@ dialog h3 { margin: 20px 0 0; }
   init_dist();
   var Lan = registerPlugin("Lan");
 
+  // src/crypt.js
+  var enc = new TextEncoder();
+  var dec = new TextDecoder();
+  var b64 = (b) => {
+    let s = "";
+    for (const x of b) s += String.fromCharCode(x);
+    return btoa(s);
+  };
+  var un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  var random = (n) => crypto.getRandomValues(new Uint8Array(n));
+  var subtle = () => globalThis.PTZ_NO_SUBTLE ? null : globalThis.crypto?.subtle;
+  async function seal(o, key) {
+    const text3 = enc.encode(JSON.stringify(o));
+    const s = subtle();
+    if (!s) return (await Lan.seal({ key: b64(key), data: b64(text3) })).data;
+    const iv = random(12);
+    const c = new Uint8Array(await s.encrypt({ name: "AES-GCM", iv }, await s.importKey("raw", key, "AES-GCM", false, ["encrypt"]), text3));
+    const out = new Uint8Array(12 + c.length);
+    out.set(iv);
+    out.set(c, 12);
+    return b64(out);
+  }
+  async function unseal(t, key) {
+    try {
+      const s = subtle();
+      if (!s) return JSON.parse(dec.decode(un64((await Lan.unseal({ key: b64(key), data: t })).data)));
+      const b = un64(t);
+      return JSON.parse(dec.decode(await s.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, await s.importKey("raw", key, "AES-GCM", false, ["decrypt"]), b.subarray(12))));
+    } catch {
+      return null;
+    }
+  }
+  async function stretch(secret, salt) {
+    const s = subtle();
+    const iterations = 9e5;
+    if (!s) return un64((await Lan.stretch({ secret, salt, rounds: iterations })).data);
+    const k = await s.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveBits"]);
+    return new Uint8Array(await s.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations }, k, 256));
+  }
+
   // src/links.js
   init_dist();
 
@@ -1855,6 +1911,9 @@ dialog h3 { margin: 20px 0 0; }
       invertPan: !!c.invertPan,
       invertTilt: !!c.invertTilt,
       presets: int(c.presets, 1, 60, 12),
+      first: int(c.first, 0, 200, 1),
+      // the camera's own memory number behind Preset 1: joysticks count from 0 or from 1
+      matched: !!c.matched,
       presetNames: Object.fromEntries(Object.entries(c.presetNames || {}).filter(([k]) => int(k, 1, 99, 0)).map(([k, v]) => [k, text(v, 30)]).filter(([, v]) => v))
     };
     if (!out.name) throw new Error("Give the camera a name");
@@ -2603,6 +2662,12 @@ dialog h3 { margin: 20px 0 0; }
     stream: { active: false, reconnecting: false, seconds: 0, dropped: 0 },
     record: { active: false, paused: false, seconds: 0 }
   });
+  var bytesOf = Uint8Array.fromBase64 ? (s) => Uint8Array.fromBase64(s) : (s) => {
+    const t = atob(s);
+    const b = new Uint8Array(t.length);
+    for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i);
+    return b;
+  };
   var Obs = class extends Emitter {
     state = BLANK();
     beat = 0;
@@ -2649,10 +2714,10 @@ dialog h3 { margin: 20px 0 0; }
       w.on("RecordStateChanged", () => this.pollOutputs());
       w.on("InputMuteStateChanged", (e) => this.patchInput(e.inputName, { muted: e.inputMuted }));
       w.on("InputVolumeChanged", (e) => this.patchInput(e.inputName, { db: e.inputVolumeDb }));
-      let last = 0;
+      let last2 = 0;
       w.on("InputVolumeMeters", ({ inputs }) => {
-        if (Date.now() - last < 90) return;
-        last = Date.now();
+        if (Date.now() - last2 < 90) return;
+        last2 = Date.now();
         this.emit("meters", Object.fromEntries(inputs.map((i) => {
           const peak = Math.max(0, ...i.inputLevelsMul.map((ch) => ch[1]));
           return [i.inputName, peak > 1e-3 ? Math.round(200 * Math.log10(peak)) / 10 : -60];
@@ -2766,14 +2831,14 @@ dialog h3 { margin: 20px 0 0; }
     /** Makes a scene with this NDI device filling it. Nothing goes on air. Returns the source's name. */
     async addNdi(ndi, title) {
       if (!this.state.ndi) throw new Error("OBS needs its NDI plugin (DistroAV) for this. Install it, restart OBS and try again");
-      const free = (n, used) => {
+      const free2 = (n, used) => {
         let x = n;
         for (let i = 2; used.includes(x); i++) x = `${n} ${i}`;
         return x;
       };
       const taken = [...this.state.scenes, ...this.state.sources];
-      const scene = free(title, taken);
-      const source = free(`${title} NDI`, [...taken, scene]);
+      const scene = free2(title, taken);
+      const source = free2(`${title} NDI`, [...taken, scene]);
       await this.call("CreateScene", { sceneName: scene });
       let made;
       try {
@@ -2800,6 +2865,12 @@ dialog h3 { margin: 20px 0 0; }
         };
         if (this.beat++ % 5 === 0) {
           const h = await this.call("GetStats").catch(() => null);
+          if (h) {
+            const seen = this.frames || h;
+            this.frames = h;
+            const n = h.renderTotalFrames - seen.renderTotalFrames;
+            this.behind = n > 0 ? (h.renderSkippedFrames - seen.renderSkippedFrames) / n : 0;
+          }
           if (h) this.state.health = { fps: Math.round(h.activeFps), cpu: Math.round(h.cpuUsage), disk: Math.floor(h.availableDiskSpace / 1024), late: h.renderTotalFrames ? Math.round(1e3 * h.renderSkippedFrames / h.renderTotalFrames) / 10 : 0 };
         }
         this.state.record = { active: r.outputActive, paused: r.outputPaused, seconds: Math.floor(r.outputDuration / 1e3) };
@@ -2810,7 +2881,7 @@ dialog h3 { margin: 20px 0 0; }
     }
     async picture(name2, width = 640) {
       const { imageData } = await this.call("GetSourceScreenshot", { sourceName: name2, imageFormat: "jpg", imageWidth: width, imageCompressionQuality: 60 });
-      return Uint8Array.from(atob(imageData.slice(imageData.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      return bytesOf(imageData.slice(imageData.indexOf(",") + 1));
     }
     async tally(source) {
       if (!source || !this.state.connected) return { live: false, next: false };
@@ -2881,7 +2952,7 @@ dialog h3 { margin: 20px 0 0; }
 
   // core/engine.js
   var DEADMAN = 700;
-  function createEngine({ store: store2, driver, ObsSocket, plan: plan2 = () => "studio", extra = {}, pace = 110, grab: grab2 }) {
+  function createEngine({ store: store2, driver, ObsSocket, plan: plan2 = () => "studio", extra = {}, pace = 33, grab: grab2 }) {
     const cfg = store2.data;
     const obs = new Obs(cfg.noObs ? { ...cfg.obs, host: "" } : cfg.obs, ObsSocket);
     const cams = /* @__PURE__ */ new Map();
@@ -2905,6 +2976,12 @@ dialog h3 { margin: 20px 0 0; }
       throw new Error("That camera is no longer set up");
     })();
     function endGlide(c, halt) {
+      c.snap = null;
+      if (c.tour) {
+        c.tour.stop = true;
+        c.tour = null;
+        changed();
+      }
       if (!c.glide) return;
       clearInterval(c.glide.beat);
       clearTimeout(c.glide.end);
@@ -2965,7 +3042,7 @@ dialog h3 { margin: 20px 0 0; }
       if (obs.state.connected && !wasUp) pair();
       wasUp = obs.state.connected;
     });
-    const look = (c, width) => c.source && obs.state.connected ? obs.picture(c.source, width) : grab2(c);
+    const look2 = (c, width) => c.source && obs.state.connected ? obs.picture(c.source, width) : grab2(c);
     const STILLS = ["/snapshot.jpg", "/snapshot1.jpg"];
     async function findStill(id) {
       const c = cfg.cameras.find((x) => x.id === id);
@@ -2980,6 +3057,83 @@ dialog h3 { margin: 20px 0 0; }
           return changed();
         }
       }
+    }
+    const pictured = /* @__PURE__ */ new Set();
+    const seesNow = (c) => c.source && obs.state.connected || c.still && grab2;
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    function keep(key, pic) {
+      pictured.add(key);
+      store2.saveThumb(key, pic);
+      for (const p of peers) p.picture("thumb:" + key, pic);
+    }
+    async function arrive2(c, going, slow = 3500) {
+      const began = Date.now();
+      let last2 = await c.driver.position();
+      if (!last2) {
+        while (Date.now() - began < slow && going()) await pause(100);
+        return null;
+      }
+      for (let same = 0; same < 2 && going() && Date.now() - began < 12e3; ) {
+        await pause(250);
+        const now = await c.driver.position();
+        if (now && now === last2 && Date.now() - began > 800) same++;
+        else same = 0;
+        last2 = now || last2;
+      }
+      return last2;
+    }
+    async function snap(id, n) {
+      const c = cams.get(id);
+      const cc = cfg.cameras.find((x) => x.id === id);
+      const key = `${id}_${n}`;
+      if (!cc || !c || pictured.has(key) || !seesNow(cc)) return;
+      const mine2 = c.snap = {};
+      const before = await c.driver.position();
+      if (c.snap !== mine2) return;
+      const after = await arrive2(c, () => c.snap === mine2);
+      if (c.snap !== mine2 || closed || before && before === after) return;
+      c.snap = null;
+      const pic = await look2(cc, 320).catch(() => null);
+      if (pic) keep(key, pic);
+    }
+    function recallOne(id, n) {
+      const c = cams.get(id);
+      snap(id, n);
+      c.driver.recall(n);
+    }
+    async function tour(id, count) {
+      const c = cams.get(id);
+      const cc = cfg.cameras.find((x) => x.id === id);
+      const mine2 = c.tour = { n: 0, count, found: 0, stop: false };
+      let last2 = await c.driver.position();
+      let first = 0;
+      for (let n = 1; n <= count && !mine2.stop; n++) {
+        mine2.n = n;
+        changed();
+        try {
+          c.driver.recall(n);
+        } catch {
+          break;
+        }
+        const at = await arrive2(c, () => !mine2.stop);
+        if (mine2.stop || closed) break;
+        if (n > 1 && at && at === last2) continue;
+        last2 = at;
+        const pic = await look2(cc, 320).catch(() => null);
+        if (mine2.stop) break;
+        if (pic) {
+          keep(`${id}_${n}`, pic);
+          mine2.found++;
+          first ||= n;
+        }
+      }
+      if (c.tour !== mine2) return;
+      c.tour = null;
+      if (first) try {
+        c.driver.recall(first);
+      } catch {
+      }
+      changed();
     }
     const sleep = (ms, run) => new Promise((resolve) => {
       run.timer = setTimeout(resolve, ms);
@@ -3000,7 +3154,7 @@ dialog h3 { margin: 20px 0 0; }
       endGlide(cam2);
       if (cfg.noObs) {
         shotLast = id;
-        cam2.driver.recall(shot.preset);
+        recallOne(shot.cameraId, shot.preset);
         return changed();
       }
       if (!obs.state.connected) throw new Error("OBS is not connected");
@@ -3016,7 +3170,7 @@ dialog h3 { margin: 20px 0 0; }
           await sleep(shot.delay * 1e3, run);
           if (run.cancelled) return;
         }
-        cam2.driver.recall(shot.preset);
+        recallOne(shot.cameraId, shot.preset);
         if (shot.order === "move-first" && !onAir) {
           await sleep(shot.delay * 1e3, run);
           if (run.cancelled) return;
@@ -3043,8 +3197,8 @@ dialog h3 { margin: 20px 0 0; }
     async function playOn(mine2) {
       if (auto !== mine2) return;
       if (!allows(plan2(), "studio")) return stopAuto();
-      const from = cfg.shots.findIndex((s2) => s2.id === shotLast);
-      const line = cfg.shots.map((_, i) => cfg.shots[(from + 1 + i) % cfg.shots.length]);
+      const from2 = cfg.shots.findIndex((s2) => s2.id === shotLast);
+      const line = cfg.shots.map((_, i) => cfg.shots[(from2 + 1 + i) % cfg.shots.length]);
       const s = (cfg.noObs || obs.state.connected) && line.find(reachable);
       if (s) await runShot(s.id).catch(() => {
       });
@@ -3095,7 +3249,59 @@ dialog h3 { margin: 20px 0 0; }
         const c = allowed(m.camera);
         const n = preset(m);
         endGlide(c);
-        c.driver.recall(n);
+        recallOne(m.camera, n);
+      },
+      /** The memory number the camera used last, whoever asked for it: that is how the app learns a joystick's numbers. */
+      lastMemory: async (m) => ({ memory: await allowed(m.camera).driver.lastMemory() }),
+      tryMemory(m) {
+        const c = allowed(m.camera);
+        if (!Number.isInteger(m.memory) || m.memory < 0 || m.memory > 250) throw new Error("That number is not valid");
+        endGlide(c);
+        c.driver.recallMemory(m.memory);
+      },
+      /** Preset 1 is this memory from now on. Names, pictures and shots keep pointing at the same positions. */
+      async matchPresets(m) {
+        const c = allowed(m.camera);
+        const cc = cfg.cameras.find((x) => x.id === m.camera);
+        if (!Number.isInteger(m.first) || m.first < 0 || m.first > 200) throw new Error("That number is not valid");
+        const by = (cc.first ?? 1) - m.first;
+        endGlide(c);
+        cc.first = m.first;
+        cc.matched = true;
+        c.driver.config = cc;
+        if (by) {
+          const moved = (k) => +k + by;
+          cc.presetNames = Object.fromEntries(Object.entries(cc.presetNames || {}).map(([k, v]) => [moved(k), v]).filter(([k]) => k >= 1 && k <= 99));
+          for (const s of cfg.shots) if (s.cameraId === cc.id) s.preset = Math.max(1, Math.min(99, s.preset + by));
+          const mine2 = (await store2.thumbs()).filter(([k]) => k.startsWith(cc.id + "_"));
+          await store2.dropThumbs(cc.id);
+          for (const [k] of mine2) {
+            pictured.delete(k);
+            for (const p of peers) p.picture("thumb:" + k, new Uint8Array());
+          }
+          for (const [k, pic] of mine2) {
+            const n = moved(k.slice(cc.id.length + 1));
+            if (n >= 1 && n <= 99) keep(`${cc.id}_${n}`, pic);
+          }
+        }
+        store2.save();
+        changed();
+      },
+      /** Visits every preset, takes its picture, and leaves out the numbers with nothing behind them. */
+      readPresets(m) {
+        const c = allowed(m.camera);
+        const cc = cfg.cameras.find((x) => x.id === m.camera);
+        if (c.driver.status === "offline") throw new Error(`${cc.name} is not answering`);
+        if (!seesNow(cc)) throw new Error("This camera has no picture in the app yet, so there is nothing to photograph");
+        cancelShot();
+        stopAuto();
+        endGlide(c);
+        tour(m.camera, Math.max(1, Math.min(+m.count || cc.presets, LIMITS[plan2()].presets)));
+      },
+      stopPresets: (m) => {
+        const c = camera(m.camera);
+        endGlide(c);
+        c.driver.stop();
       },
       /** Every camera to the same preset, or to its centre. Cameras that do not answer are passed over. */
       everyone(m) {
@@ -3107,7 +3313,7 @@ dialog h3 { margin: 20px 0 0; }
           if (d.status === "offline") continue;
           endGlide(cams.get(c.id));
           try {
-            n ? d.recall(n) : d.home();
+            n ? recallOne(c.id, n) : d.home();
             sent++;
           } catch {
           }
@@ -3127,11 +3333,8 @@ dialog h3 { margin: 20px 0 0; }
           changed();
         }
         if (cc.source && obs.state.connected || cc.still && grab2) {
-          const pic = await look(cc, 320).catch(() => null);
-          if (pic) {
-            store2.saveThumb(`${cc.id}_${n}`, pic);
-            for (const p of peers) p.picture(`thumb:${cc.id}_${n}`, pic);
-          }
+          const pic = await look2(cc, 320).catch(() => null);
+          if (pic) keep(`${cc.id}_${n}`, pic);
         }
       },
       runShot: (m) => {
@@ -3227,10 +3430,10 @@ dialog h3 { margin: 20px 0 0; }
       exportSetup: () => structuredClone({ obs: { host: cfg.obs.host, port: cfg.obs.port }, cameras: cfg.cameras, shots: cfg.shots, noObs: !!cfg.noObs }),
       /** Replaces everything set up here. Checked in full first, so a bad copy changes nothing. */
       async importSetup(m) {
-        const from = m.setup || {};
-        const cameras = (from.cameras || []).slice(0, LIMITS[plan2()].cameras).map(cleanCamera);
+        const from2 = m.setup || {};
+        const cameras = (from2.cameras || []).slice(0, LIMITS[plan2()].cameras).map(cleanCamera);
         const ids = new Set(cameras.map((c) => c.id));
-        const shots = (from.shots || []).filter((s) => ids.has(s.cameraId)).map((s) => cleanShot(s, { cameras, noObs: from.noObs }));
+        const shots = (from2.shots || []).filter((s) => ids.has(s.cameraId)).map((s) => cleanShot(s, { cameras, noObs: from2.noObs }));
         for (const c of cams.values()) {
           endGlide(c);
           c.driver.close();
@@ -3240,15 +3443,15 @@ dialog h3 { margin: 20px 0 0; }
         cancelShot();
         cfg.cameras = [];
         cfg.shots = shots;
-        cfg.noObs = !!from.noObs;
+        cfg.noObs = !!from2.noObs;
         for (const c of cameras) try {
           openCamera(c);
           cfg.cameras.push(c);
         } catch {
         }
-        const host = String(from.obs?.host || "").trim();
+        const host = String(from2.obs?.host || "").trim();
         if (/^[\w.:-]+$/.test(host) && host !== cfg.obs.host && !cfg.noObs) {
-          cfg.obs = { host, port: +from.obs.port || 4455, password: "" };
+          cfg.obs = { host, port: +from2.obs.port || 4455, password: "" };
           obs.reconnect(cfg.obs);
         }
         store2.save();
@@ -3273,6 +3476,7 @@ dialog h3 { margin: 20px 0 0; }
         cfg.cameras = cfg.cameras.filter((c) => c.id !== m.id);
         cfg.shots = cfg.shots.filter((s) => s.cameraId !== m.id);
         store2.dropThumbs(m.id);
+        for (const k of pictured) if (k.startsWith(m.id + "_")) pictured.delete(k);
         store2.save();
         changed();
       },
@@ -3329,7 +3533,7 @@ dialog h3 { margin: 20px 0 0; }
       noObs: !!cfg.noObs,
       cameras: cfg.cameras.map((c) => {
         const x = cams.get(c.id);
-        return { ...c, status: x.driver.status, detail: x.driver.detail, focusMode: x.driver.focusMode, live: x.live, next: x.next, glide: x.glide?.seconds || 0 };
+        return { ...c, status: x.driver.status, detail: x.driver.detail, focusMode: x.driver.focusMode, live: x.live, next: x.next, glide: x.glide?.seconds || 0, tour: x.tour ? { n: x.tour.n, count: x.tour.count, found: x.tour.found } : null };
       })
     });
     let pending, lastView;
@@ -3347,29 +3551,48 @@ dialog h3 { margin: 20px 0 0; }
     obs.on("meters", (levels) => {
       for (const p of peers) p.meters(levels);
     });
-    async function pictures2() {
+    const shows = /* @__PURE__ */ new Map();
+    let gap = pace;
+    const from = async (key) => {
+      if (key === "program" || key === "preview") return obs.state.connected && obs.state[key] ? obs.picture(obs.state[key], small) : null;
+      const c = cfg.cameras.find((c2) => "cam:" + c2.id === key);
+      if (!c || !seesNow(c)) return null;
+      return look2(c, Math.min(small, cams.get(c.id)?.driver.moving ? 480 : 640));
+    };
+    let small = 640;
+    function pictures2() {
       if (closed) return;
-      const began = Date.now();
+      const now = Date.now();
       const keys = new Set([...peers].flatMap((p) => p.busy() ? [] : p.watching || []));
-      let swift = false;
-      if (keys.size) {
-        await Promise.all([...keys].map(async (key) => {
-          let pic = null;
-          if (key === "program" || key === "preview") {
-            if (obs.state.connected && obs.state[key]) pic = await obs.picture(obs.state[key]).catch(() => null);
-          } else {
-            const c = cfg.cameras.find((c2) => "cam:" + c2.id === key);
-            const moving = !!cams.get(c?.id)?.driver.moving;
-            swift ||= moving;
-            if (c && (c.source && obs.state.connected || c.still && grab2)) pic = await look(c, moving ? 480 : 640).catch(() => null);
+      gap = obs.behind > 0.01 ? Math.min(gap * 1.02, 160) : Math.max(gap * 0.99, pace);
+      small = keys.size > 2 ? 400 : 640;
+      for (const k of shows.keys()) if (!keys.has(k) && !shows.get(k).open) shows.delete(k);
+      for (const key of keys) {
+        let s = shows.get(key);
+        if (!s) shows.set(key, s = { asked: 0, shown: 0, open: 0, wait: 40, due: 0, bad: 0 });
+        const direct2 = key.startsWith("cam:") && !(cfg.cameras.find((c) => "cam:" + c.id === key)?.source && obs.state.connected);
+        if (now < s.due || s.open >= (direct2 ? 1 : Math.min(4, 1 + Math.ceil(s.wait / gap)))) continue;
+        s.due = now + (direct2 ? Math.max(gap, 60) : gap);
+        const n = ++s.asked;
+        s.open++;
+        from(key).then((pic) => {
+          s.bad = pic ? 0 : s.bad + 1;
+          if (!pic) {
+            s.due = Date.now() + Math.min(100 * 2 ** s.bad, 1e3);
+            return;
           }
-          if (pic) {
-            for (const p of peers) if (p.watching?.includes(key)) p.picture(key, pic);
-          }
-        }));
+          s.wait = s.wait * 0.8 + (Date.now() - now) * 0.2;
+          if (n < s.shown || closed) return;
+          s.shown = n;
+          for (const p of peers) if (p.watching?.includes(key)) p.picture(key, pic);
+        }).catch(() => {
+          s.bad++;
+          s.due = Date.now() + Math.min(100 * 2 ** s.bad, 1e3);
+        }).finally(() => {
+          s.open--;
+        });
       }
-      const took = Date.now() - began;
-      setTimeout(pictures2, swift ? Math.max(40 - took, 10) : Math.max(pace - took, took, 15));
+      setTimeout(pictures2, keys.size ? 11 : 60);
     }
     return {
       start() {
@@ -3381,7 +3604,10 @@ dialog h3 { margin: 20px 0 0; }
       async join(peer) {
         peers.add(peer);
         peer.state(view2());
-        for (const [k, bytes] of await store2.thumbs()) peer.picture("thumb:" + k, bytes);
+        for (const [k, bytes] of await store2.thumbs()) {
+          pictured.add(k);
+          peer.picture("thumb:" + k, bytes);
+        }
       },
       leave(peer) {
         peers.delete(peer);
@@ -3529,13 +3755,26 @@ dialog h3 { margin: 20px 0 0; }
       this.quiet();
       this.stopUnsure = false;
     }
+    memory(n) {
+      return n - 1 + (this.config.first ?? 1);
+    }
     recall(n) {
+      this.recallMemory(this.memory(n));
+    }
+    recallMemory(m) {
       this.settle();
-      this.sendPreset("recall", n);
+      this.sendPreset("recall", m);
     }
     save(n) {
       this.settle();
-      this.sendPreset("save", n);
+      this.sendPreset("save", this.memory(n));
+    }
+    /** Where the camera points, as text to compare with, and the memory it went to last. Null where a camera cannot tell. */
+    async position() {
+      return null;
+    }
+    async lastMemory() {
+      return null;
     }
     home() {
       this.settle();
@@ -3578,7 +3817,9 @@ dialog h3 { margin: 20px 0 0; }
     focusAuto: (on) => [1, 4, 56, on ? 2 : 3],
     preset: (action, n) => [1, 4, 63, action === "save" ? 1 : 2, n],
     home: () => [1, 6, 4],
-    positionInquiry: () => [9, 6, 18]
+    positionInquiry: () => [9, 6, 18],
+    zoomInquiry: () => [9, 4, 71],
+    memoryInquiry: () => [9, 4, 63]
   };
   var IMAGE = {
     brightness: { up: [[62, 2], [14, 2]], down: [[62, 2], [14, 3]], reset: [[14, 0], [62, 3]] },
@@ -3618,11 +3859,47 @@ dialog h3 { margin: 20px 0 0; }
       else if (this.lastReply) this.setStatus("offline", "The camera stopped answering");
       else this.setStatus("silent", "No answer from the camera yet");
     }
-    gotReply() {
+    /** message: what the camera said, from its address to FF, where the connection knows it. */
+    gotReply(message) {
       this.lastReply = Date.now();
       this.fault = null;
       this.refreshStatus();
       this.answered();
+      if (!message || message[1] !== 80) return;
+      const kind = message.length === 4 ? "memory" : message.length === 7 ? "zoom" : message.length >= 11 ? "place" : "";
+      const w = this.asked?.[kind];
+      if (w) {
+        delete this.asked[kind];
+        w(Array.from(message.slice(2, -1)));
+      }
+    }
+    inquire(kind, body) {
+      return new Promise((resolve) => {
+        this.asked ??= {};
+        this.asked[kind]?.(null);
+        const mine2 = this.asked[kind] = (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        };
+        const timer = setTimeout(() => {
+          if (this.asked[kind] === mine2) delete this.asked[kind];
+          resolve(null);
+        }, 700);
+        try {
+          this.write([128 | this.address, ...body, 255], true);
+        } catch {
+          delete this.asked[kind];
+          mine2(null);
+        }
+      });
+    }
+    async position() {
+      const [place3, zoom] = await Promise.all([this.inquire("place", cmd.positionInquiry()), this.inquire("zoom", cmd.zoomInquiry())]);
+      return place3 && `${place3}/${zoom}`;
+    }
+    async lastMemory() {
+      const a = await this.inquire("memory", cmd.memoryInquiry());
+      return a ? a[0] : null;
     }
     send(body) {
       this.write([128 | this.address, ...body, 255], false);
@@ -3681,9 +3958,9 @@ dialog h3 { margin: 20px 0 0; }
         },
         data: (d) => {
           if (link2 !== this.link) return;
-          if (this.tcp) return split.push(d, () => this.gotReply());
+          if (this.tcp) return split.push(d, (m) => this.gotReply(m));
           if (this.header && d[0] === 2 && d[8] === 15 && d[9] === 1) this.resetSequence();
-          this.gotReply();
+          this.gotReply(this.header ? d[0] === 1 ? d.subarray(8) : null : d);
         },
         closed: (why) => {
           if (this.closed || link2 !== this.link) return;
@@ -3751,9 +4028,15 @@ dialog h3 { margin: 20px 0 0; }
     /** Takes a VISCA message, returns the replies. */
     take(b) {
       const a = (b[0] & 15) + 8 << 4;
-      const hex4 = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-      if (b[1] === 9) return [[a, 80, 0, 0, 0, 0, 0, 0, 0, 0, 255]];
-      this.log.push(hex4);
+      const hex5 = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+      if (b[1] === 9) {
+        const four = (v) => {
+          const n = Math.round((v + 1) * 3e4);
+          return [n >> 12 & 15, n >> 8 & 15, n >> 4 & 15, n & 15];
+        };
+        return b[3] === 63 ? [[a, 80, this.memory ?? 0, 255]] : b[3] === 71 ? [[a, 80, ...four(this.zoom), 255]] : [[a, 80, ...four(this.pan), ...four(this.tilt), 255]];
+      }
+      this.log.push(hex5);
       if (b[1] === 1 && b[2] === 6 && b[3] === 1) {
         this.target = null;
         this.v.p = b[6] === 3 ? 0 : (b[6] === 1 ? -1 : 1) * b[4] / 24;
@@ -3763,6 +4046,7 @@ dialog h3 { margin: 20px 0 0; }
       if (b[1] === 1 && b[2] === 4 && b[3] === 7) this.v.z = b[4] === 0 ? 0 : (b[4] >> 4 === 2 ? 1 : -1) * ((b[4] & 7) + 1) / 8;
       if (b[1] === 1 && b[2] === 4 && b[3] === 63) {
         const { pan, tilt, zoom } = this;
+        this.memory = b[5];
         if (b[4] === 1) this.presets[b[5]] = { pan, tilt, zoom };
         if (b[4] === 2 && this.presets[b[5]]) this.target = { ...this.presets[b[5]] };
       }
@@ -4208,8 +4492,8 @@ dialog h3 { margin: 20px 0 0; }
       } else h.ways[f.name] = f.port;
     }
     const out = { cameras: [], ndi: [], obs: [], helper: [] };
-    const last = (h) => h.split(".").reduce((n, p) => n * 256 + +p, 0);
-    for (const h of [...hosts.values()].sort((a, b) => last(a.host) - last(b.host))) {
+    const last2 = (h) => h.split(".").reduce((n, p) => n * 256 + +p, 0);
+    for (const h of [...hosts.values()].sort((a, b) => last2(a.host) - last2(b.host))) {
       const names = h.ndi.sort();
       if (h.ways.obs) out.obs.push({ title: names.length ? machine(names[0]) : "", host: h.host, port: h.ways.obs, open: open2.has(h.host) });
       if (h.ways.helper) out.helper.push({ host: h.host });
@@ -4222,51 +4506,52 @@ dialog h3 { margin: 20px 0 0; }
     return out;
   }
 
-  // src/crypt.js
-  var enc = new TextEncoder();
-  var dec = new TextDecoder();
-  var b64 = (b) => {
-    let s = "";
-    for (const x of b) s += String.fromCharCode(x);
-    return btoa(s);
-  };
-  var un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  var random = (n) => crypto.getRandomValues(new Uint8Array(n));
-  var subtle = () => globalThis.PTZ_NO_SUBTLE ? null : globalThis.crypto?.subtle;
-  async function seal(o, key) {
-    const text3 = enc.encode(JSON.stringify(o));
-    const s = subtle();
-    if (!s) return (await Lan.seal({ key: b64(key), data: b64(text3) })).data;
-    const iv = random(12);
-    const c = new Uint8Array(await s.encrypt({ name: "AES-GCM", iv }, await s.importKey("raw", key, "AES-GCM", false, ["encrypt"]), text3));
-    const out = new Uint8Array(12 + c.length);
-    out.set(iv);
-    out.set(c, 12);
-    return b64(out);
-  }
-  async function unseal(t, key) {
+  // core/look.js
+  var hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  var unhex = (s) => Uint8Array.from(s.match(/../g) || [], (x) => parseInt(x, 16));
+  var ASK = Uint8Array.of(129, ...cmd.positionInquiry(), 255);
+  var TARGETS = [
+    { name: "visca-udp", kind: "udp", port: 52381, hex: hex([1, 16, 0, ASK.length, 0, 0, 0, 0, ...ASK]) },
+    { name: "visca-raw-udp", kind: "udp", port: 1259, hex: hex(ASK) },
+    { name: "visca-tcp", kind: "tcp", port: 5678 },
+    { name: "mdns", kind: "mdns", port: 5353, hex: hex(askNdi()), service: "_ndi._tcp." },
+    { name: "obs", kind: "tcp", port: 4455 },
+    { name: "helper", kind: "tcp", port: 8090 }
+  ];
+  var readable = (found) => found.flatMap((f) => f.name === "mdns" ? readNdi(unhex(f.hex), f.host) : f);
+  var greet = (f) => new Promise((resolve) => {
+    let ws2;
+    const end = (r) => {
+      clearTimeout(timer);
+      resolve(r);
+      try {
+        ws2?.close();
+      } catch {
+      }
+    };
+    const timer = setTimeout(end, 2500, null);
     try {
-      const s = subtle();
-      if (!s) return JSON.parse(dec.decode(un64((await Lan.unseal({ key: b64(key), data: t })).data)));
-      const b = un64(t);
-      return JSON.parse(dec.decode(await s.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, await s.importKey("raw", key, "AES-GCM", false, ["decrypt"]), b.subarray(12))));
+      ws2 = new WebSocket(`ws://${f.host}:${f.port}`);
+      ws2.onmessage = (e) => {
+        try {
+          const m = JSON.parse(e.data);
+          end(m.op === 0 && m.d.obsWebSocketVersion ? { ...f, open: !m.d.authentication } : null);
+        } catch {
+          end(null);
+        }
+      };
+      ws2.onerror = ws2.onclose = () => end(null);
     } catch {
-      return null;
+      end(null);
     }
-  }
-  async function stretch(secret, salt) {
-    const s = subtle();
-    const iterations = 9e5;
-    if (!s) return un64((await Lan.stretch({ secret, salt, rounds: iterations })).data);
-    const k = await s.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveBits"]);
-    return new Uint8Array(await s.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations }, k, 256));
-  }
+  });
 
   // src/settings.js
   var TERMS_URL = "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/";
   var PRIVACY_URL = "https://fulviovalenti.github.io/ptz-remote/privacy.html";
   var SUPPORT_URL = "https://fulviovalenti.github.io/ptz-remote/support.html";
   var ACCOUNT_URL = "https://ptzremote.on-forge.com";
+  var PASSKEYS = false;
   var HELPER_URL = "https://fulviovalenti.github.io/ptz-remote/helper.html";
   var PRODUCTS = ["pro", "studio"].flatMap((plan2) => [
     { plan: plan2, term: "yearly", ios: `ptzremote_${plan2}_yearly`, android: `ptzremote_${plan2}`, base: "yearly" },
@@ -4279,11 +4564,11 @@ dialog h3 { margin: 20px 0 0; }
 
   // src/remote.js
   var BASE = (globalThis.PTZ_SERVER || ACCOUNT_URL) + "/api/remote/";
-  var hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  var hex2 = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   var LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
   var wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   var PIECE = 15e3;
-  var newKeys = () => ({ room: hex(random(16)), key: b64(random(32)) });
+  var newKeys = () => ({ room: hex2(random(16)), key: b64(random(32)) });
   async function call(method, path, body) {
     let r;
     try {
@@ -4297,33 +4582,40 @@ dialog h3 { margin: 20px 0 0; }
   }
   var letters = (n) => Array.from(random(n), (x) => LETTERS[x & 31]).join("");
   async function offerCode(keys, name2) {
-    const place2 = letters(4);
+    const place3 = letters(4);
     const secret = letters(8);
-    await call("POST", "pair", { place: place2, room: keys.room, blob: await seal({ ...keys, name: name2 }, await stretch(secret, "ptz-remote " + place2)) });
-    return `${place2}-${secret.slice(0, 4)}-${secret.slice(4)}`;
+    await call("POST", "pair", { place: place3, room: keys.room, blob: await seal({ ...keys, name: name2 }, await stretch(secret, "ptz-remote " + place3)) });
+    return `${place3}-${secret.slice(0, 4)}-${secret.slice(4)}`;
   }
   async function useCode(typed) {
     const t = typed.toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (t.length !== 12) throw new Error("The code has 12 letters and numbers");
-    const place2 = t.slice(0, 4);
+    const place3 = t.slice(0, 4);
     let r;
     try {
-      r = await call("GET", "pair/" + place2);
+      r = await call("GET", "pair/" + place3);
     } catch (e) {
       throw e.status === 404 ? new Error("That code is not right, or it is older than ten minutes") : e;
     }
-    const k = await unseal(r.blob, await stretch(t.slice(4), "ptz-remote " + place2));
+    const k = await unseal(r.blob, await stretch(t.slice(4), "ptz-remote " + place3));
     if (!k?.key) throw new Error("That code is not right. Check it and try again");
     return k;
   }
   var Peer = () => globalThis.RTCPeerConnection;
   async function connection(room) {
     const { iceServers } = await call("GET", `${room}/ice`);
-    return new (Peer())({ iceServers });
+    const pc = new (Peer())({ iceServers });
+    pc.relayed = iceServers.some((s) => [s.urls].flat().some((u) => /^turn/.test(u)));
+    return pc;
   }
-  var gathered = (pc) => pc.iceGatheringState === "complete" ? null : Promise.race([wait(3500), new Promise((resolve) => pc.addEventListener("icegatheringstatechange", () => {
-    if (pc.iceGatheringState === "complete") resolve();
-  }))]);
+  var gathered = (pc) => pc.iceGatheringState === "complete" ? null : Promise.race([wait(3500), new Promise((resolve) => {
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    });
+    if (!pc.relayed) pc.addEventListener("icecandidate", (e) => {
+      if (/ typ srflx /.test(e.candidate?.candidate || "")) setTimeout(resolve, 150);
+    });
+  })]);
   function pieces(send2) {
     return (m) => {
       if (typeof m === "string") for (let i = 0; i === 0 || i < m.length; i += PIECE / 3) send2((i + PIECE / 3 >= m.length ? "1" : "0") + m.slice(i, i + PIECE / 3));
@@ -4363,7 +4655,7 @@ dialog h3 { margin: 20px 0 0; }
       } else if (bytes.length > 400) bytes = [];
     };
   }
-  function hostRemote(engine, keys, { scan, changed }) {
+  function hostRemote(engine, keys, { scan, changed, lan }) {
     const key = un64(keys.key);
     const live = /* @__PURE__ */ new Set();
     let closed = false;
@@ -4448,7 +4740,7 @@ dialog h3 { margin: 20px 0 0; }
             if (!live.has(me)) return;
             await wait(30);
           }
-          say({ t: "welcome" });
+          say({ t: "welcome", lan: lan?.() });
           engine.join(peer);
           changed();
         };
@@ -4482,7 +4774,7 @@ dialog h3 { margin: 20px 0 0; }
             changed();
           }
         }
-        await wait(error ? 1e4 : live.size ? 5e3 : 3e3);
+        await wait(error ? 1e4 : live.size ? 4e3 : 2e3);
       }
     })();
     return { get phones() {
@@ -4555,13 +4847,13 @@ dialog h3 { margin: 20px 0 0; }
         });
         await pc.setLocalDescription(await pc.createOffer());
         await gathered(pc);
-        const box = hex(random(16));
+        const box = hex2(random(16));
         await call("POST", `${keys.room}/host`, { blob: await seal({ sdp: pc.localDescription.sdp, box, at: Date.now() }, key) });
         const until = Date.now() + 25e3;
         for (; ; ) {
           if (stale()) return;
-          if (Date.now() > until) return fail("Your computer is not answering. OBS must be open there, with Remote control on");
-          await wait(900);
+          if (Date.now() > until) return fail("Your computer is not answering. It must be on, with PTZ Remote Helper or OBS open");
+          await wait(Date.now() > until - 17e3 ? 900 : 400);
           const { notes } = await call("GET", `${keys.room}/${box}`).catch(() => ({ notes: [] }));
           const a = (await Promise.all(notes.map((n) => unseal(n, key)))).find((n) => n?.sdp);
           if (a) {
@@ -4593,8 +4885,8 @@ dialog h3 { margin: 20px 0 0; }
 
   // src/links.js
   var native = Capacitor.isNativePlatform();
-  var hex2 = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  var unhex = (s) => Uint8Array.from(s.match(/../g) || [], (x) => parseInt(x, 16));
+  var hex3 = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  var unhex2 = (s) => Uint8Array.from(s.match(/../g) || [], (x) => parseInt(x, 16));
   var saved = {
     async get(k, otherwise) {
       try {
@@ -4641,10 +4933,8 @@ dialog h3 { margin: 20px 0 0; }
         pictures("readwrite", (s) => s.put(b, k)).catch(() => {
         });
       },
-      dropThumbs: (id) => {
-        pictures("readwrite", (s) => s.delete(IDBKeyRange.bound(id + "_", id + "_\uFFFF"))).catch(() => {
-        });
-      }
+      dropThumbs: (id) => pictures("readwrite", (s) => s.delete(IDBKeyRange.bound(id + "_", id + "_\uFFFF"))).catch(() => {
+      })
     };
   }
   var open = /* @__PURE__ */ new Map();
@@ -4656,7 +4946,7 @@ dialog h3 { margin: 20px 0 0; }
         const s = open.get(m.id);
         if (!s) return;
         if (m.type === "open") s.open();
-        else if (m.type === "data") s.data(unhex(m.hex));
+        else if (m.type === "data") s.data(unhex2(m.hex));
         else {
           open.delete(m.id);
           s.closed(m.error);
@@ -4668,7 +4958,7 @@ dialog h3 { margin: 20px 0 0; }
         if (open.delete(id)) on.closed(e.message);
       });
       return { send: (b) => {
-        Lan.send({ id, hex: hex2(b) }).catch(() => {
+        Lan.send({ id, hex: hex3(b) }).catch(() => {
         });
       }, close() {
         open.delete(id);
@@ -4677,42 +4967,6 @@ dialog h3 { margin: 20px 0 0; }
       } };
     }
   };
-  var ASK = Uint8Array.of(129, ...cmd.positionInquiry(), 255);
-  var TARGETS = [
-    { name: "visca-udp", kind: "udp", port: 52381, hex: hex2([1, 16, 0, ASK.length, 0, 0, 0, 0, ...ASK]) },
-    { name: "visca-raw-udp", kind: "udp", port: 1259, hex: hex2(ASK) },
-    { name: "visca-tcp", kind: "tcp", port: 5678 },
-    { name: "mdns", kind: "mdns", port: 5353, hex: hex2(askNdi()), service: "_ndi._tcp." },
-    { name: "obs", kind: "tcp", port: 4455 },
-    { name: "helper", kind: "tcp", port: 8090 }
-  ];
-  var readable = (found) => found.flatMap((f) => f.name === "mdns" ? readNdi(unhex(f.hex), f.host) : f);
-  var greet = (f) => new Promise((resolve) => {
-    let ws2;
-    const end = (r) => {
-      clearTimeout(timer);
-      resolve(r);
-      try {
-        ws2?.close();
-      } catch {
-      }
-    };
-    const timer = setTimeout(end, 2500, null);
-    try {
-      ws2 = new WebSocket(`ws://${f.host}:${f.port}`);
-      ws2.onmessage = (e) => {
-        try {
-          const m = JSON.parse(e.data);
-          end(m.op === 0 && m.d.obsWebSocketVersion ? { ...f, open: !m.d.authentication } : null);
-        } catch {
-          end(null);
-        }
-      };
-      ws2.onerror = ws2.onclose = () => end(null);
-    } catch {
-      end(null);
-    }
-  });
   var phoneScan = async () => {
     const found = readable((await Lan.scan({ targets: TARGETS })).found);
     return (await Promise.all(found.map((f) => f.name === "obs" ? greet(f) : f))).filter(Boolean);
@@ -4782,29 +5036,147 @@ dialog h3 { margin: 20px 0 0; }
       }
     };
   }
-  function remoteLink(on, keys) {
+  function remoteLink(on, keys, keep) {
     let up = false;
-    let line;
-    const t = talker(on, { send: (s) => line.send(s), ready: () => up, away: "Not connected to your computer yet" });
-    line = dialRemote(keys, {
-      open() {
-      },
-      message: (d) => {
-        if (t.hear(d)?.t === "welcome") {
-          up = true;
-          on.up();
+    let over = false;
+    let line = null;
+    let near = null;
+    let tries = [];
+    let timer;
+    let route = "";
+    const t = talker(on, { send: (s) => near ? near.send(s) : line?.send(s), ready: () => up, away: "Not connected to your computer yet" });
+    const quiet2 = () => {
+      for (const ws2 of tries) {
+        ws2.onclose = ws2.onmessage = null;
+        try {
+          ws2.close();
+        } catch {
         }
-      },
-      closed(why) {
-        const was2 = up;
-        up = false;
-        t.lost();
-        on.down(why || (was2 ? "Connecting again" : ""));
       }
-    });
-    return { helper: true, request: t.request, scan: () => t.request("scan", {}), drop: () => line.drop(), wake: () => line.drop(), close() {
+      tries = [];
+    };
+    function welcome2(m, way) {
+      route = way;
+      up = true;
+      if (m.lan?.hosts?.length && JSON.stringify(m.lan) !== JSON.stringify(keys.lan)) {
+        keys = { ...keys, lan: m.lan };
+        keep(keys);
+      }
+      on.up();
+    }
+    function lost(why) {
+      const was2 = up;
       up = false;
-      line.close();
+      near = null;
+      route = "";
+      t.lost();
+      on.down(why || (was2 ? "Connecting again" : ""));
+    }
+    function far2() {
+      if (over || near || line) return;
+      line = dialRemote(keys, {
+        open() {
+        },
+        message: (d) => {
+          if (near) return;
+          const m = t.hear(d);
+          if (m?.t === "welcome") {
+            quiet2();
+            const had = JSON.stringify(keys.lan);
+            welcome2(m, "net");
+            if (JSON.stringify(keys.lan) !== had) start();
+          }
+        },
+        closed(why) {
+          if (!near) lost(why);
+        }
+      });
+    }
+    function start() {
+      clearTimeout(timer);
+      quiet2();
+      const { hosts = [], port } = keys.lan || {};
+      const key = un64(keys.key);
+      for (const h of hosts) {
+        let ws2;
+        try {
+          ws2 = new WebSocket(`ws://${h}:${port}`);
+        } catch {
+          continue;
+        }
+        ws2.binaryType = "arraybuffer";
+        tries.push(ws2);
+        const ask2 = b64(random(18));
+        ws2.onopen = async () => ws2.send(JSON.stringify({ op: "near", note: await seal({ ask: ask2 }, key) }));
+        ws2.onmessage = async (e) => {
+          const d = typeof e.data === "string" ? e.data : new Uint8Array(e.data);
+          if (near === ws2) return void t.hear(d);
+          let m;
+          try {
+            m = JSON.parse(d);
+          } catch {
+            return;
+          }
+          if (m.t === "near") {
+            const n = await unseal(m.note, key);
+            if (n?.got !== ask2) return ws2.close();
+            ws2.sure = true;
+            return ws2.send(JSON.stringify({ op: "near", note: await seal({ got: n.back }, key) }));
+          }
+          if (m.t !== "welcome" || !ws2.sure || near || over) return ws2.close();
+          near = ws2;
+          tries = tries.filter((x) => x !== ws2);
+          quiet2();
+          clearTimeout(timer);
+          const l = line;
+          line = null;
+          l?.close();
+          welcome2(m, "lan");
+        };
+        ws2.onclose = () => {
+          if (near !== ws2 || over) return;
+          lost();
+          start();
+        };
+      }
+      if (!line) timer = setTimeout(far2, hosts.length ? 500 : 0);
+    }
+    const drop = () => {
+      const ws2 = near;
+      if (ws2) {
+        ws2.onclose = ws2.onmessage = null;
+        try {
+          ws2.close();
+        } catch {
+        }
+      }
+      const l = line;
+      line = null;
+      l?.close();
+      if (!over) {
+        lost();
+        start();
+      }
+    };
+    const wake = async () => {
+      const ok = up && await Promise.race([t.request("ping", {}).then(() => true, () => true), new Promise((resolve) => setTimeout(resolve, 1500, false))]);
+      if (over) return;
+      if (!ok || !up) drop();
+      else if (!near) start();
+    };
+    start();
+    return { helper: true, get route() {
+      return route;
+    }, request: t.request, scan: () => t.request("scan", {}), drop, wake, close() {
+      over = true;
+      up = false;
+      clearTimeout(timer);
+      quiet2();
+      try {
+        near?.close();
+      } catch {
+      }
+      line?.close();
     } };
   }
   function helperLink(on, { host, pin }) {
@@ -4904,7 +5276,7 @@ dialog h3 { margin: 20px 0 0; }
           const s = socks.get(m.id);
           if (!s) return;
           if (m.type === "open") s.open();
-          else if (m.type === "data") s.data(unhex(m.hex));
+          else if (m.type === "data") s.data(unhex2(m.hex));
           else {
             socks.delete(m.id);
             s.closed(m.error);
@@ -4957,7 +5329,7 @@ dialog h3 { margin: 20px 0 0; }
         const id = "s" + next++;
         socks.set(id, s);
         say({ t: "open", id, kind, host: host2, port });
-        return { send: (b) => say({ t: "send", id, hex: hex2(b) }), close() {
+        return { send: (b) => say({ t: "send", id, hex: hex3(b) }), close() {
           socks.delete(id);
           say({ t: "close", id });
         } };
@@ -5228,7 +5600,7 @@ dialog h3 { margin: 20px 0 0; }
   // src/account.js
   init_dist();
   var hasAccounts = Capacitor.getPlatform() === "ios";
-  var hex3 = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
+  var hex4 = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
   var quiet = (p) => p.catch((e) => {
     throw /cancel/i.test(e.code || "") ? Object.assign(new Error(""), { closed: true }) : /associated|domain/i.test(e.message || "") ? new Error("Passkeys are not ready for this app yet. Try again in a few minutes") : e;
   });
@@ -5330,8 +5702,8 @@ dialog h3 { margin: 20px 0 0; }
         await opened(r.token, r.user);
       },
       async apple() {
-        const nonce = hex3(crypto.getRandomValues(new Uint8Array(24)));
-        const nonceHash = hex3(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce)));
+        const nonce = hex4(crypto.getRandomValues(new Uint8Array(24)));
+        const nonceHash = hex4(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce)));
         const { jwt, name: name2 } = await quiet(Lan.appleSignIn({ nonceHash }));
         const r = await call2("apple", { jwt, nonce, name: name2, device });
         if (token) know(r.user);
@@ -5353,18 +5725,83 @@ dialog h3 { margin: 20px 0 0; }
     };
   }
 
+  // src/glass.js
+  init_dist();
+  var $ = (id) => document.getElementById(id);
+  var glass = { on: false };
+  var look;
+  var last = "";
+  var bar = 0;
+  var heard = {};
+  async function startGlass(state, hands) {
+    if (Capacitor.getPlatform() !== "ios") return;
+    const r = await Lan.glassStart().catch(() => null);
+    if (!r?.ok) return;
+    glass.on = true;
+    look = state;
+    heard = hands;
+    document.documentElement.classList.add("apple");
+    Lan.addListener("glass", (e) => heard[e.id]?.(e));
+    setInterval(place, 100);
+    addEventListener("resize", place);
+    place();
+  }
+  var rest = (n) => {
+    let x = 0;
+    let y = 0;
+    const w = n.offsetWidth;
+    const h = n.offsetHeight;
+    for (let p = n; p; p = p.offsetParent) {
+      x += p.offsetLeft;
+      y += p.offsetTop;
+    }
+    return [x, y, w, h];
+  };
+  var free = (r, cards) => cards.every((c) => r[0] + r[2] <= c.left || r[0] >= c.right || r[1] + r[3] <= c.top || r[1] >= c.bottom);
+  var TWIN = { live: "stream", record: "record", lock: "lockBtn", lens: "lensBtn", glide: "glideBtn", speed: "speed", stick: "stick", zoom: "zoom" };
+  function place() {
+    if (!glass.on) return;
+    const s = look();
+    const clear = !$("splash") && $("welcome").hidden && !$("sheet").open && $("lockScreen").hidden && !document.hidden;
+    const cards = [$("coach")].filter((c) => !c.hidden).map((c) => c.getBoundingClientRect());
+    const seat = (id, o) => {
+      const n = $(TWIN[id]);
+      const r = rest(n);
+      const show2 = clear && !!n.offsetParent && !n.hidden && r[2] > 0 && free(r, cards) && o.show !== false;
+      const hide = id === "stick" || id === "zoom" ? n.querySelector("i") : n;
+      hide.style.visibility = show2 ? "hidden" : "";
+      if (id === "stick") o.dish = n.firstElementChild.offsetWidth;
+      return { ...o, rect: r, show: show2 };
+    };
+    const nav = $("nav");
+    const navRect = nav.getBoundingClientRect();
+    const tabs = { ...s.tabs, show: clear && free([navRect.left, navRect.top, navRect.width, navRect.height], cards) };
+    nav.style.visibility = tabs.show ? "hidden" : "";
+    const out = { tabs, buttons: Object.fromEntries(Object.entries(s.buttons).map(([k, v]) => [k, seat(k, v)])), speed: seat("speed", s.speed), stick: seat("stick", s.stick), zoom: seat("zoom", s.zoom) };
+    const json = JSON.stringify(out);
+    if (json === last) return;
+    last = json;
+    Lan.glass(out).then((r) => {
+      if (r?.bar && r.bar !== bar) {
+        bar = r.bar;
+        document.body.style.setProperty("--bar", bar + "px");
+      }
+    }, () => {
+    });
+  }
+
   // src/motion.js
   var calm = matchMedia("(prefers-reduced-motion: reduce)");
   var SPRING = "cubic-bezier(.22, 1.35, .36, 1)";
   var spring = (node, frames, ms = 420, easing = SPRING) => calm.matches || !node.animate ? null : node.animate(frames, { duration: ms, easing });
-  var $ = (id) => document.getElementById(id);
+  var $2 = (id) => document.getElementById(id);
   var ORDER = ["camera", "scenes", "sound", "setup"];
   var was = null;
   var mine = null;
   function moveView(view2) {
     view2 ??= mine;
     const b = document.querySelector(`#nav [data-go=${view2}]`);
-    const p = $("pill");
+    const p = $2("pill");
     if (b?.offsetParent && !p.classList.contains("drag")) {
       const x = b.offsetLeft;
       const to = `translateX(${x}px)`;
@@ -5381,7 +5818,7 @@ dialog h3 { margin: 20px 0 0; }
     mine = view2;
     if (was !== null && was !== view2) {
       const d = Math.sign(ORDER.indexOf(view2) - ORDER.indexOf(was)) || 1;
-      const s = $(view2);
+      const s = $2(view2);
       if (s?.offsetParent) spring(s, [{ opacity: 0, transform: `translateX(${d * 36}px) scale(.985)` }, { opacity: 1, transform: "none" }], 360, "cubic-bezier(.2, .9, .3, 1)");
     }
     was = view2;
@@ -5406,7 +5843,7 @@ dialog h3 { margin: 20px 0 0; }
   // src/main.js
   var PREVIEW = true;
   var DOCK = false;
-  var $2 = (id) => document.getElementById(id);
+  var $3 = (id) => document.getElementById(id);
   var el = (tag, props = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
@@ -5432,7 +5869,7 @@ dialog h3 { margin: 20px 0 0; }
   var lens = false;
   var thumbs = {};
   var wide = matchMedia("(min-width: 860px)");
-  var navKeys = [...$2("nav").querySelectorAll("button")];
+  var navKeys = [...$3("nav").querySelectorAll("button")];
   var cam = () => S?.cameras.find((c) => c.id === current) || S?.cameras[0];
   var tone = (id) => "c" + Math.max(0, S ? S.cameras.findIndex((c) => c.id === id) : 0) % 6;
   var icon = (d) => {
@@ -5485,6 +5922,7 @@ dialog h3 { margin: 20px 0 0; }
       online = true;
       render();
       rewatch();
+      setTimeout(offerSetup, 900, link);
     },
     down(why) {
       online = false;
@@ -5518,13 +5956,15 @@ dialog h3 { margin: 20px 0 0; }
     thumbs = {};
     for (const k of Object.keys(drawn)) delete drawn[k];
     mode = next;
-    $2("camPic").hidden = true;
+    $3("camPic").hidden = true;
     if (mode !== "demo" && !DOCK) saved.set("mode", mode);
     if (helper) saved.set("helper", helper);
     const on = Object.fromEntries(Object.entries(events).map(([k, f]) => [k, (...a) => {
       if (mine2 === turn) f(...a);
     }]));
-    const made = mode === "plugin" ? await pluginLink(on, plan) : mode === "demo" ? demoLink(on, plan) : mode === "helper" ? helperLink(on, helper || await saved.get("helper")) : mode === "remote" ? remoteLink(on, await saved.get("remote")) : await phoneLink(on, plan);
+    const made = mode === "plugin" ? await pluginLink(on, plan) : mode === "demo" ? demoLink(on, plan) : mode === "helper" ? helperLink(on, helper || await saved.get("helper")) : mode === "remote" ? remoteLink(on, await saved.get("remote"), (k) => {
+      if (mode === "remote") saved.set("remote", k);
+    }) : await phoneLink(on, plan);
     if (mine2 !== turn) return made.close();
     link = made;
     render();
@@ -5540,17 +5980,19 @@ dialog h3 { margin: 20px 0 0; }
   }, 5e3);
   var toastTimer;
   function toast(msg) {
-    $2("toast").textContent = msg;
-    pop($2("toast"));
+    if (glass.on) return Lan.glassToast({ text: msg }).catch(() => {
+    });
+    $3("toast").textContent = msg;
+    pop($3("toast"));
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      $2("toast").textContent = "";
+      $3("toast").textContent = "";
     }, 4e3);
   }
   function watch() {
     const c = cam();
     const scenes = view === "scenes" || wide.matches && view === "camera";
-    return ask("watch", { pictures: document.hidden || !$2("welcome").hidden ? [] : [
+    return ask("watch", { pictures: document.hidden || !$3("welcome").hidden ? [] : [
       ...wide.matches || view === "camera" ? multi ? openCams().filter(sees).map((x) => "cam:" + x.id) : [sees(c) && "cam:" + c.id] : [],
       scenes && !S?.noObs && "program",
       scenes && S?.obs.studio && "preview"
@@ -5566,7 +6008,9 @@ dialog h3 { margin: 20px 0 0; }
     if (key.startsWith("thumb:")) {
       const k = key.slice(6);
       if (thumbs[k]) URL.revokeObjectURL(thumbs[k]);
-      thumbs[k] = asUrl(body);
+      if (body.length) thumbs[k] = asUrl(body);
+      else delete thumbs[k];
+      looks++;
       drawn.presets = drawn.scenes = null;
       return later();
     }
@@ -5577,8 +6021,10 @@ dialog h3 { margin: 20px 0 0; }
     busy[key] = null;
     show(key, body);
   }
-  var screenOf = (key) => multi && key.startsWith("cam:") ? document.getElementById("w-" + key.slice(4)) : key === "program" ? $2("pgmPic") : key === "preview" ? $2("pvwPic") : key === "cam:" + cam()?.id ? $2("camPic") : null;
+  var screenOf = (key) => multi && key.startsWith("cam:") ? document.getElementById("w-" + key.slice(4)) : key === "program" ? $3("pgmPic") : key === "preview" ? $3("pvwPic") : key === "cam:" + cam()?.id ? $3("camPic") : null;
   var busy = {};
+  var looks = 0;
+  var glow = 0;
   async function unpack(body) {
     if (body[0] !== 60 && globalThis.createImageBitmap) return createImageBitmap(new Blob([body], { type: "image/jpeg" }));
     const url = asUrl(body);
@@ -5602,7 +6048,9 @@ dialog h3 { margin: 20px 0 0; }
           c.height = pic.height;
         }
         c.getContext("2d").drawImage(pic, 0, 0);
-        if (key.startsWith("cam:") ? view === "camera" || wide.matches : view === "scenes" && key === "program" && !wide.matches) $2("ambient").getContext("2d").drawImage(pic, 0, 0, 24, 14);
+        if (key.startsWith("cam:") ? view === "camera" || wide.matches : view === "scenes" && key === "program" && !wide.matches) {
+          if (glow++ % 6 === 0) $3("ambient").getContext("2d").drawImage(pic, 0, 0, 24, 14);
+        }
         if (multi) c.classList.add("seen");
         if (c.id === "camPic" && c.hidden && S && sees(cam())) {
           c.hidden = false;
@@ -5641,11 +6089,11 @@ dialog h3 { margin: 20px 0 0; }
   function note() {
     const c = cam();
     const obs = S.obs;
-    const why = !$2("camPic").hidden ? "" : !c ? "none" : c.status === "offline" ? c.detail : sees(c) ? "Waiting for the picture" : S.noObs ? "solo" : !c.source ? "source" : !obs.connected ? "obs" : "Waiting for the picture";
+    const why = !$3("camPic").hidden ? "" : !c ? "none" : c.status === "offline" ? c.detail : sees(c) ? "Waiting for the picture" : S.noObs ? "solo" : !c.source ? "source" : !obs.connected ? "obs" : "Waiting for the picture";
     const new_ = why === "none" ? fresh().cameras : [];
     part("note", [why, c?.id, !!link?.scan, new_, why === "none" && !!finds.busy], () => {
       const b = (t, onclick, main) => el("button", { class: main ? "main" : "", onclick }, t);
-      $2("camNote").replaceChildren(...(new_.length ? [el("h2", {}, new_.length > 1 ? `Found ${new_.length} cameras` : `Found ${new_[0].ndi ? new_[0].title : "a camera"}`), el("div", { class: "row" }, b(new_.length > 1 ? "Add them" : "Add it", () => addFound(new_), true), b("Show list", () => {
+      $3("camNote").replaceChildren(...(new_.length ? [el("h2", {}, new_.length > 1 ? `Found ${new_.length} cameras` : `Found ${new_[0].ndi ? new_[0].title : "a camera"}`), el("div", { class: "row" }, b(new_.length > 1 ? "Add them" : "Add it", () => addFound(new_), true), b("Show list", () => {
         view = "setup";
         render();
       }))] : why === "none" ? [el("h2", {}, finds.busy ? "Looking for cameras" : "No camera yet"), el("div", { class: "row" }, link?.scan && b("Find my cameras", () => search(), true), b("Type its address", () => editCamera()))] : why === "solo" ? [el("p", {}, "This camera offers no picture without OBS. The stick, zoom and presets all work."), b("Picture address", () => editCamera(c))] : why === "source" ? [el("p", {}, "Choose the OBS source that shows this camera, and its picture appears here."), b("Choose source", () => editCamera(c))] : why === "obs" ? [el("p", {}, "The picture comes from OBS, which is not connected. The stick works without it."), !DOCK && b("Connect OBS", () => {
@@ -5660,23 +6108,24 @@ dialog h3 { margin: 20px 0 0; }
     const shown = wide.matches && view === "camera" ? "scenes" : view;
     for (const b of navKeys) b.setAttribute("aria-current", b.dataset.go === shown);
     moveView(shown);
-    $2("nav").lastElementChild.classList.toggle("new", fresh().all > 0 && view !== "setup");
-    const st = $2("stream");
-    const rec = $2("record");
+    $3("nav").lastElementChild.classList.toggle("new", fresh().all > 0 && view !== "setup");
+    const st = $3("stream");
+    const rec = $3("record");
     if (!S) {
-      $2("link").textContent = mode === "helper" ? "Looking for the helper" : mode === "remote" ? far || "Calling your computer" : "";
+      $3("link").textContent = mode === "helper" ? "Looking for the helper" : mode === "remote" ? far || "Calling your computer" : "";
       st.textContent = "Go live";
       rec.textContent = "Record";
       st.className = rec.className = "out";
       st.disabled = rec.disabled = true;
-      $2("hands").classList.add("idle");
+      $3("hands").classList.add("idle");
       part("setup", [mode, plan(), store?.plan, account?.user, far], drawSetup);
+      place();
       return;
     }
     const { obs } = S;
     const c = cam();
     const lockedCam = c && !openCams().includes(c);
-    $2("camera").className = tone(c?.id);
+    $3("camera").className = tone(c?.id);
     for (let i = 0; i < 6; i++) document.body.classList.toggle("c" + i, tone(c?.id) === "c" + i);
     document.body.classList.toggle("solo", S.noObs);
     navKeys[1].lastElementChild.textContent = S.noObs ? "Shots" : "Scenes";
@@ -5684,7 +6133,7 @@ dialog h3 { margin: 20px 0 0; }
       view = "camera";
       document.body.dataset.view = view;
     }
-    $2("link").textContent = !online ? mode === "remote" ? far || "Connecting again" : "Reconnecting to the helper" : obs.health && obs.health.disk < 5 ? "The OBS disk is almost full" : S.noObs ? mode === "demo" ? "Demo" : "" : obs.error || (obs.stream.active && obs.stream.dropped >= 1 ? `Dropping ${obs.stream.dropped}% of frames` : mode === "demo" ? "Demo" : "");
+    $3("link").textContent = !online ? mode === "remote" ? far || "Connecting again" : "Reconnecting to the helper" : obs.health && obs.health.disk < 5 ? "The OBS disk is almost full" : S.noObs ? mode === "demo" ? "Demo" : "" : obs.error || (obs.stream.active && obs.stream.dropped >= 1 ? `Dropping ${obs.stream.dropped}% of frames` : mode === "demo" ? "Demo" : "");
     st.textContent = obs.stream.active ? obs.stream.reconnecting ? "Reconnecting" : `Live ${clock(obs.stream.seconds)}` : "Go live";
     st.className = "out" + (obs.stream.active ? " on" : "");
     rec.textContent = obs.record.active ? clock(obs.record.seconds) : "Record";
@@ -5692,13 +6141,13 @@ dialog h3 { margin: 20px 0 0; }
     rec.className = "out" + (obs.record.active ? " on" : "");
     st.disabled = rec.disabled = !online || !obs.connected;
     if (openCams().length < 2) multi = false;
-    $2("camera").classList.toggle("multi", multi);
+    $3("camera").classList.toggle("multi", multi);
     part("tabs", [multi, S.cameras.map((x) => [x.id, x.name, x.live, x.next, x.status]), c?.id, plan()], () => {
-      $2("tabs").replaceChildren(...openCams().length > 1 ? [el("button", { class: "all", "aria-pressed": multi, "aria-label": "See all cameras", onclick: () => {
+      $3("tabs").replaceChildren(...openCams().length > 1 ? [el("button", { class: "all", "aria-pressed": multi, "aria-label": "See all cameras", onclick: () => {
         release();
         multi = !multi;
         saving = false;
-        $2("camPic").hidden = true;
+        $3("camPic").hidden = true;
         render();
         rewatch();
       } }, icon("M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"))] : [], ...S.cameras.map((x, i) => {
@@ -5715,9 +6164,9 @@ dialog h3 { margin: 20px 0 0; }
       }));
     });
     part("wall", multi && [S.cameras.map((x) => [x.id, x.name, x.live, x.next, x.status, sees(x), x.presetNames]), plan()], () => {
-      if (!multi) return $2("wall").replaceChildren();
-      const old = Object.fromEntries([...$2("wall").querySelectorAll("canvas")].map((n) => [n.id, n]));
-      $2("wall").replaceChildren(
+      if (!multi) return $3("wall").replaceChildren();
+      const old = Object.fromEntries([...$3("wall").querySelectorAll("canvas")].map((n) => [n.id, n]));
+      $3("wall").replaceChildren(
         el("div", { class: "screens" }, openCams().map((x, i) => el("button", {
           class: `${tone(x.id)} ${x.live ? "live" : x.next ? "next" : ""}`,
           "aria-label": `Control ${x.name}`,
@@ -5733,9 +6182,9 @@ dialog h3 { margin: 20px 0 0; }
         el("div", { class: "choices n4" }, el("button", { onclick: () => together(0) }, "Centre"), [1, 2, 3].map((n) => el("button", { onclick: () => together(n) }, `Preset ${n}`)))
       );
     });
-    $2("hands").classList.toggle("idle", !online || !c || lockedCam);
-    $2("stage").className = c?.live ? "live" : c?.next ? "next" : "";
-    const glide = $2("glideBtn");
+    $3("hands").classList.toggle("idle", !online || !c || lockedCam);
+    $3("stage").className = c?.live ? "live" : c?.next ? "next" : "";
+    const glide = $3("glideBtn");
     glide.hidden = !c || !online || lockedCam || c.status === "offline";
     part("glide", [c?.id, c?.glide, plan()], () => {
       glide.className = c?.glide ? "on" : locked("pro") ? "lock" : "";
@@ -5743,16 +6192,17 @@ dialog h3 { margin: 20px 0 0; }
       glide.replaceChildren(c?.glide ? "Stop" : "Glide");
       glide.setAttribute("aria-label", c?.glide ? "Stop the slow move" : "Slow automatic move");
     });
-    $2("air").textContent = c?.live ? "On air" : c?.next ? "In preview" : "";
-    if (!sees(c)) $2("camPic").hidden = true;
+    $3("air").textContent = c?.live ? "On air" : c?.next ? "In preview" : "";
+    if (!sees(c)) $3("camPic").hidden = true;
     note();
-    $2("camera").classList.toggle("empty", !c);
-    $2("ambient").className = (obs.connected || sees(c)) && (view === "scenes" || !$2("camPic").hidden && (view === "camera" || wide.matches)) ? "" : "off";
-    part("presets", [c?.id, c?.presets, c?.presetNames, saving, Object.keys(thumbs).length, plan()], () => {
-      $2("presets").className = saving ? "saving" : "";
-      if (!c) return $2("presets").replaceChildren();
-      const keep = $2("presets").scrollLeft;
-      $2("presets").replaceChildren(
+    $3("camera").classList.toggle("empty", !c);
+    $3("ambient").className = (obs.connected || sees(c)) && (view === "scenes" || !$3("camPic").hidden && (view === "camera" || wide.matches)) ? "" : "off";
+    part("presets", [c?.id, c?.presets, c?.presetNames, c?.matched, c?.tour, saving, looks, plan()], () => {
+      $3("presets").className = saving ? "saving" : "";
+      if (!c) return $3("presets").replaceChildren();
+      const keep = $3("presets").scrollLeft;
+      $3("presets").replaceChildren(
+        ...c.tour ? [el("button", { class: "preset save tour", onclick: () => tap("stopPresets", { camera: c.id }) }, `Stop, ${c.tour.n} of ${c.tour.count}`)] : [],
         el("button", { class: "preset save", onclick: () => {
           saving = !saving;
           render();
@@ -5768,20 +6218,22 @@ dialog h3 { margin: 20px 0 0; }
             savePreset(c, n);
           });
           return b;
-        })
+        }),
+        ...c.matched || saving || c.tour ? [] : [el("button", { class: "preset save match", onclick: () => matchJoystick(c) }, "Use joystick presets")]
       );
-      $2("presets").scrollLeft = keep;
+      $3("presets").scrollLeft = keep;
     });
-    $2("af").classList.toggle("on", c?.focusMode === "auto");
-    $2("picture").classList.toggle("lock", locked("pro"));
-    for (const b of $2("speed").children) b.setAttribute("aria-pressed", +b.dataset.s === speed2);
-    $2("speed").style.setProperty("--at", [...$2("speed").children].findIndex((b) => +b.dataset.s === speed2));
+    $3("af").classList.toggle("on", c?.focusMode === "auto");
+    $3("picture").classList.toggle("lock", locked("pro"));
+    for (const b of $3("speed").children) b.setAttribute("aria-pressed", +b.dataset.s === speed2);
+    $3("speed").style.setProperty("--at", [...$3("speed").children].findIndex((b) => +b.dataset.s === speed2));
     document.body.classList.toggle("lens", lens);
-    $2("lensBtn").textContent = lens ? "Speed" : "Focus";
-    part("scenes", [obs.health, S.noObs, S.auto, obs.items, obs.replay, obs.virtualCam, obs.transition, obs.fade, obs.record.active, obs.record.paused, obs.connected, obs.studio, obs.scenes, obs.program, obs.preview, S.shots, S.shotRunning, S.shotNext, plan(), Object.keys(thumbs).length, S.cameras.map((x) => [x.id, x.name, x.presetNames])], drawScenes);
+    $3("lensBtn").textContent = lens ? "Speed" : "Focus";
+    part("scenes", [obs.health, S.noObs, S.auto, obs.items, obs.replay, obs.virtualCam, obs.transition, obs.fade, obs.record.active, obs.record.paused, obs.connected, obs.studio, obs.scenes, obs.program, obs.preview, S.shots, S.shotRunning, S.shotNext, plan(), looks, S.cameras.map((x) => [x.id, x.name, x.presetNames])], drawScenes);
     part("sound", [obs.connected, obs.inputs.map((i) => i.name), plan()], drawSound);
     updateSound();
-    part("setup", [S.noObs, mode, plan(), store.plan, account?.user, !!link?.scan, finds.no, pad, obs.ndi, obs.connected, obs.error, obs.host, obs.port, S.shots, S.cameras.map((x) => [x.id, x.name, x.status, x.detail, x.protocol, x.ndi, x.source, x.host, x.path, x.ndiName, x.presetNames])], drawSetup);
+    part("setup", [S.noObs, mode, link?.route, plan(), store.plan, account?.user, !!link?.scan, finds.no, pad, obs.ndi, obs.connected, obs.error, obs.host, obs.port, S.shots, S.cameras.map((x) => [x.id, x.name, x.status, x.detail, x.protocol, x.ndi, x.source, x.host, x.path, x.ndiName, x.presetNames])], drawSetup);
+    place();
   }
   function together(n) {
     const go2 = () => ask("everyone", { preset: n }).then(() => toast(n ? `All cameras go to preset ${n}` : "All cameras go to their centre"));
@@ -5791,7 +6243,7 @@ dialog h3 { margin: 20px 0 0; }
   }
   function recall(c, n, b) {
     tap("recall", { camera: c.id, preset: n });
-    for (const x of $2("presets").children) x.classList.remove("hit");
+    for (const x of $3("presets").children) x.classList.remove("hit");
     b.classList.add("hit");
     b.classList.remove("going");
     void b.offsetWidth;
@@ -5829,10 +6281,71 @@ dialog h3 { margin: 20px 0 0; }
     saved.set("camera", current);
     coach?.heard("camera");
     saving = false;
-    $2("camPic").hidden = true;
+    $3("camPic").hidden = true;
     render();
     rewatch();
-    if (by) slideOver($2("stage"), Math.sign(by));
+    if (by) slideOver($3("stage"), Math.sign(by));
+  }
+  function matchJoystick(c) {
+    const say = el("p", { class: "listen" }, "Listening to the camera");
+    const hint = el("p", { class: "quiet" }, c.live ? `${c.name} is on air. Viewers will see it move.` : "The app listens to the camera and learns the numbers by itself.");
+    const byHand = el("button", { type: "button", class: "wide", onclick: () => matchByHand(c) }, "I have no joystick here");
+    const box = el("div", {}, say, el("p", {}, "On the joystick or remote control, go to preset 2 of this camera."), hint, byHand);
+    const line = box.children[1];
+    sheet("Use joystick presets", box);
+    let step2 = 0;
+    let same = 0;
+    let was2;
+    let quiet2 = 0;
+    const look2 = async () => {
+      if (!box.isConnected || !$3("sheet").open) return;
+      const { memory, old } = await ask("lastMemory", { camera: c.id }).catch((e) => ({ memory: null, old: /Unknown/i.test(e.message) }));
+      if (old && box.isConnected) {
+        $3("sheet").close();
+        return toast("Update the PTZ Remote program on your computer first, then try again");
+      }
+      if (!box.isConnected || !$3("sheet").open) return;
+      if (memory == null) {
+        if (++quiet2 > 3) return matchByHand(c, true);
+      } else {
+        quiet2 = 0;
+        if (was2 === void 0) was2 = memory;
+        if (step2 === 0 && memory === was2 && ++same === 20) line.textContent = "Nothing changed yet. Go to another preset on the joystick, then to preset 2.";
+        if (step2 === 0 && memory !== was2) {
+          step2 = 1;
+          was2 = memory;
+          line.textContent = "Good. Now go to preset 1 on the joystick.";
+          say.textContent = "The camera answered";
+          buzz(true);
+        } else if (step2 === 1 && memory === was2 - 1 && memory < 2) return matched(c, memory);
+        else if (step2 === 1 && memory !== was2) was2 = memory;
+      }
+      setTimeout(look2, 350);
+    };
+    look2();
+  }
+  async function matched(c, first) {
+    try {
+      await ask("matchPresets", { camera: c.id, first });
+    } catch (e) {
+      return explain(e);
+    }
+    buzz(true);
+    const count = Math.min(c.presets, LIMITS[plan()].presets);
+    if (!sees(c)) {
+      $3("sheet").close();
+      return toast("Done. The presets are now the same as on the joystick");
+    }
+    sheet("The numbers are the same now", el("p", {}, `The app can now visit the ${count} presets and take a picture of each, so you see them on the buttons. ${c.live ? `${c.name} is on air, so viewers would see it move. ` : ""}It takes a few seconds for each one, and you can stop it.`), "Take the pictures", () => ask("readPresets", { camera: c.id, count }));
+  }
+  function matchByHand(c, silent) {
+    const go2 = (n) => ask("tryMemory", { camera: c.id, memory: n }).then(() => buzz(), explain);
+    sheet("Use joystick presets", el(
+      "div",
+      {},
+      el("p", {}, `${silent ? "This camera does not say which preset it used, so you tell the app. " : ""}Try both. Which one goes to preset 1 of your joystick?${c.live ? ` ${c.name} is on air, so viewers will see it move.` : ""}`),
+      ...[0, 1].map((n) => el("div", { class: "row pick" }, el("button", { type: "button", onclick: () => go2(n) }, `Try ${n ? "B" : "A"}`), el("button", { type: "button", class: "main", onclick: () => matched(c, n) }, `${n ? "B" : "A"} is preset 1`)))
+    ));
   }
   function savePreset(c, n) {
     const name2 = el("input", { value: c.presetNames[n] || "", maxLength: 30, placeholder: `Preset ${n}`, id: "pname" });
@@ -5852,12 +6365,12 @@ dialog h3 { margin: 20px 0 0; }
   function drawScenes() {
     const { obs, shots, shotRunning } = S;
     const mon = (id, cls, name2) => {
-      const old = $2(id);
+      const old = $3(id);
       return el("figure", { class: cls }, el("figcaption", {}, name2 || "Nothing"), old || el("canvas", { id, width: 640, height: 360 }));
     };
-    if (!obs.connected && !S.noObs) return $2("scenes").replaceChildren(el("p", { class: "quiet" }, "Scenes appear here once OBS is connected."), el("button", { class: "wide", style: "margin-top:12px", onclick: () => editObs() }, "Set up OBS"));
+    if (!obs.connected && !S.noObs) return $3("scenes").replaceChildren(el("p", { class: "quiet" }, "Scenes appear here once OBS is connected."), el("button", { class: "wide", style: "margin-top:12px", onclick: () => editObs() }, "Set up OBS"));
     const upNext = shots.find((s) => s.id === S.shotNext);
-    $2("scenes").replaceChildren(
+    $3("scenes").replaceChildren(
       ...S.noObs ? [] : [el("div", { class: "monitors" + (obs.studio ? " two" : "") }, obs.studio && mon("pvwPic", "pvw", obs.preview), mon("pgmPic", "pgm", obs.program))],
       ...obs.studio ? [el("button", { class: "danger wide", onclick: () => tap("transition") }, "Put preview on air")] : [],
       ...(locked("pro") ? [S.noObs ? offer("Every camera in one place", "Shots put the positions of all your cameras on one screen.", "pro") : offer("Move and switch in one tap", "A shot sends a camera to its preset, then switches the scene for you.", "pro")] : [
@@ -5896,11 +6409,11 @@ dialog h3 { margin: 20px 0 0; }
       obs.health && el("p", { class: "health" }, ...[[obs.health.fps, "frames a second"], [obs.health.cpu + "%", "processor"], [obs.health.disk + " GB", "free"], [obs.health.late + "%", "late frames"]].map(([v, t]) => el("span", {}, el("b", {}, v), t)))
     ].filter(Boolean);
   }
+  var WAYS = [["Zoom in", { zoom: 0.12 }], ["Zoom out", { zoom: -0.12 }], ["Left", { pan: -0.05 }], ["Right", { pan: 0.05 }], ["Up", { tilt: 0.05 }], ["Down", { tilt: -0.05 }]];
   function glideSheet() {
     const c = cam();
     if (c.glide) return tap("glide", { camera: c.id });
     if (locked("pro")) return openPlans("Slow automatic moves are part of Pro");
-    const WAYS = [["Zoom in", { zoom: 0.12 }], ["Zoom out", { zoom: -0.12 }], ["Left", { pan: -0.05 }], ["Right", { pan: 0.05 }], ["Up", { tilt: 0.05 }], ["Down", { tilt: -0.05 }]];
     let way = 0;
     let secs = 10;
     const box = el("div");
@@ -5925,7 +6438,7 @@ dialog h3 { margin: 20px 0 0; }
       buzz();
       transitionSheet();
     }, (e) => {
-      $2("sheet").querySelector(".err").textContent = e.message;
+      $3("sheet").querySelector(".err").textContent = e.message;
     });
     const b = (text3, on, args) => el("button", { type: "button", class: on ? "on" : "", "aria-pressed": on, onclick: () => go2(args) }, text3);
     sheet("Between scenes", el(
@@ -5951,9 +6464,9 @@ dialog h3 { margin: 20px 0 0; }
   var faders = {};
   function drawSound() {
     faders = {};
-    if (!allows(plan(), "pro")) return $2("sound").replaceChildren(offer("Mix the sound from here", "Levels, meters and mute for every audio source in OBS.", "pro"));
-    if (!S.obs.connected || !S.obs.inputs.length) return $2("sound").replaceChildren(el("p", { class: "quiet" }, S.obs.connected ? "OBS has no audio sources." : "Sound levels appear here once OBS is connected."));
-    $2("sound").replaceChildren(...S.obs.inputs.map(({ name: name2 }) => {
+    if (!allows(plan(), "pro")) return $3("sound").replaceChildren(offer("Mix the sound from here", "Levels, meters and mute for every audio source in OBS.", "pro"));
+    if (!S.obs.connected || !S.obs.inputs.length) return $3("sound").replaceChildren(el("p", { class: "quiet" }, S.obs.connected ? "OBS has no audio sources." : "Sound levels appear here once OBS is connected."));
+    $3("sound").replaceChildren(...S.obs.inputs.map(({ name: name2 }) => {
       const f = faders[name2] = { bar: el("u"), db: el("output"), mute: el("button", { onclick: () => tap("mute", { name: name2, on: !S.obs.inputs.find((i) => i.name === name2).muted }) }), held: 0, sent: 0, pos: 0 };
       const tell = () => {
         f.sent = Date.now();
@@ -5962,7 +6475,7 @@ dialog h3 { margin: 20px 0 0; }
       };
       const set = (pos) => {
         f.held = Date.now();
-        place(f, Math.max(0, Math.min(1, pos)));
+        place2(f, Math.max(0, Math.min(1, pos)));
         label(f, toDb(f.pos));
         f.timer ??= setTimeout(tell, Math.max(0, 60 - (Date.now() - f.sent)));
       };
@@ -5998,11 +6511,11 @@ dialog h3 { margin: 20px 0 0; }
           set(f.pos + by);
         }
       });
-      place(f, 0);
+      place2(f, 0);
       return el("div", { class: "fader" }, el("b", {}, name2), f.travel, f.db, f.mute);
     }));
   }
-  var place = (f, pos) => {
+  var place2 = (f, pos) => {
     f.pos = pos;
     f.cap.style.top = `calc(${(1 - pos) * 100}% - ${(1 - pos) * 58}px)`;
     f.travel.setAttribute("aria-valuenow", Math.round(pos * 100));
@@ -6022,7 +6535,7 @@ dialog h3 { margin: 20px 0 0; }
       f.mute.className = i.muted ? "on" : "";
       f.mute.setAttribute("aria-pressed", i.muted);
       if (Date.now() - f.held > 600) {
-        place(f, Math.min(1, toPos(i.db)));
+        place2(f, Math.min(1, toPos(i.db)));
         label(f, i.db);
       }
     }
@@ -6032,7 +6545,13 @@ dialog h3 { margin: 20px 0 0; }
     for (const [n, f] of Object.entries(faders)) f.bar.style.transform = `scaleY(${Math.min(1, Math.max(0, -(levels[n] ?? -60) / 60))})`;
   }
   function sheet(title, body, action, go2, { danger, extra } = {}) {
-    const d = $2("sheet");
+    const d = $3("sheet");
+    if (glass.on && action && body.tagName === "P" && !extra) {
+      if (d.open) d.close();
+      return Lan.glassAsk({ title, text: body.textContent, action, danger: !!danger }).then(async (r) => {
+        if (r.ok) await go2();
+      }).catch(explain);
+    }
     const err = el("p", { class: "err", role: "alert" });
     const ok = el("button", { class: danger ? "danger" : "main" }, action);
     d.replaceChildren(el("form", {
@@ -6056,14 +6575,14 @@ dialog h3 { margin: 20px 0 0; }
     d.focus();
     d.scrollTop = 0;
   }
-  $2("stream").onclick = () => S.obs.stream.active ? sheet("Stop the stream?", el("p", {}, "Everyone watching will be cut off."), "Stop stream", () => ask("stream", { on: false }), { danger: true }) : sheet("Start the stream?", el("p", {}, `Viewers will see "${S.obs.program}" straight away.`), "Start stream", () => ask("stream", { on: true }));
-  $2("record").onclick = () => S.obs.record.active ? sheet("Stop recording?", el("p", {}, "OBS will finish and save the file."), "Stop recording", () => ask("record", { on: false }), { danger: true }) : tap("record", { on: true });
+  $3("stream").onclick = () => S.obs.stream.active ? sheet("Stop the stream?", el("p", {}, "Everyone watching will be cut off."), "Stop stream", () => ask("stream", { on: false }), { danger: true }) : sheet("Start the stream?", el("p", {}, `Viewers will see "${S.obs.program}" straight away.`), "Start stream", () => ask("stream", { on: true }));
+  $3("record").onclick = () => S.obs.record.active ? sheet("Stop recording?", el("p", {}, "OBS will finish and save the file."), "Stop recording", () => ask("record", { on: false }), { danger: true }) : tap("record", { on: true });
   function pictureSheet() {
     const c = cam();
     if (!c) return;
     if (locked("pro")) return openPlans("Picture controls are part of Pro");
     const group = (title, what, list) => [el("h3", {}, title), el("div", { class: "choices n" + list.length }, list.map(([v, t]) => el("button", { type: "button", onclick: () => ask("image", { camera: c.id, what, value: v }).then(() => buzz(), (e) => {
-      $2("sheet").querySelector(".err").textContent = e.message;
+      $3("sheet").querySelector(".err").textContent = e.message;
     }) }, t)))];
     sheet(`${c.name} picture`, el(
       "div",
@@ -6178,7 +6697,7 @@ dialog h3 { margin: 20px 0 0; }
   var NAMES = { free: "Free", pro: "Pro", studio: "Studio" };
   function openPlans(why, want) {
     const body = el("div", {}, why && el("p", { class: "quiet" }, why + "."), planPicker(want || (/Studio/.test(why) ? "studio" : "pro"), (o, had) => {
-      $2("sheet").close();
+      $3("sheet").close();
       render();
       if (o?.term === "lifetime" && had) sheet(`${NAMES[o.plan]} is yours`, el("div", {}, el("p", {}, "Your earlier subscription keeps renewing until you cancel it. You do not need it any more."), el("button", { type: "button", class: "main wide", style: "margin-top:16px", onclick: () => store.manage().catch(() => {
       }) }, "Manage subscription")));
@@ -6198,7 +6717,7 @@ dialog h3 { margin: 20px 0 0; }
   var viaHelper = (k) => k === "ndi" || k === "visca-serial";
   function drawSetup() {
     const planName = PLANS.find((p) => p[0] === store.plan)[1];
-    $2("setup").replaceChildren(...[
+    $3("setup").replaceChildren(...[
       el("div", { class: "setupTop" }, ...[
         mode === "demo" && el("div", { class: "banner" }, PREVIEW ? "Simulated cameras and OBS" : "You are in the demo", !PREVIEW && el("button", { onclick: () => leaveDemo() }, "Use my cameras")),
         S && link?.scan && el("button", { class: "main", disabled: !!finds.busy, onclick: () => search() }, finds.busy ? "Searching" : finds.at ? "Search again" : DOCK ? "Find my cameras" : S.noObs ? "Find my cameras" : "Find cameras and OBS"),
@@ -6221,7 +6740,7 @@ dialog h3 { margin: 20px 0 0; }
         el(
           "div",
           { class: "item" },
-          el("div", {}, el("p", {}, "From anywhere"), el("p", { class: "hint" + (mode === "remote" && !online ? " bad" : "") }, mode === "remote" ? online ? "You control the OBS computer over the internet" : far || "Calling your computer" : "Control the OBS computer when you are away")),
+          el("div", {}, el("p", {}, "From anywhere"), el("p", { class: "hint" + (mode === "remote" && !online ? " bad" : "") }, mode === "remote" ? online ? link?.route === "lan" ? "Connected directly, on this network" : "You control the OBS computer over the internet" : far || "Calling your computer" : "Control the OBS computer when you are away")),
           mode === "remote" ? el("button", { onclick: () => go("direct") }, "Go back") : el("button", { class: store.plan === "studio" ? "" : "lock", onclick: goAway }, "Connect")
         )
       ),
@@ -6243,7 +6762,7 @@ dialog h3 { margin: 20px 0 0; }
     )];
   }
   var step = (button, work) => async () => {
-    const root = button.closest(".page") || $2("sheet");
+    const root = button.closest(".page") || $3("sheet");
     const err = root.querySelector(".err");
     err.textContent = "";
     const all = [...root.querySelectorAll("button")];
@@ -6267,7 +6786,7 @@ dialog h3 { margin: 20px 0 0; }
       done();
     }),
     choice("", "Continue with email", async () => account ? emailSheet(false, done) : done()),
-    choice("", "Use a passkey", async () => {
+    PASSKEYS && choice("", "Use a passkey", async () => {
       if (account) await account.passkeyOnly();
       done();
     }),
@@ -6275,7 +6794,7 @@ dialog h3 { margin: 20px 0 0; }
   ];
   function signIn(then) {
     const done = () => {
-      $2("sheet").close();
+      $3("sheet").close();
       toast(`Signed in${account.user.email ? " as " + account.user.email : ""}`);
       then?.();
     };
@@ -6299,6 +6818,7 @@ dialog h3 { margin: 20px 0 0; }
   }
   function passkeySheet(done) {
     const make = !account.waiting;
+    if (make && !PASSKEYS) return done();
     sheet(make ? "Protect it with a passkey" : "Confirm with your passkey", el(
       "div",
       { class: "ways" },
@@ -6314,8 +6834,8 @@ dialog h3 { margin: 20px 0 0; }
     sheet("Forgot your password", el(
       "div",
       { class: "ways" },
-      el("p", {}, "If you added a passkey, go back and choose Use a passkey. You do not need the password then."),
-      el("p", { class: "quiet" }, "Otherwise write to us from the email address of your account and we help you back in."),
+      PASSKEYS && el("p", {}, "If you added a passkey, go back and choose Use a passkey. You do not need the password then."),
+      el("p", { class: "quiet" }, PASSKEYS ? "Otherwise write to us from the email address of your account and we help you back in." : "Write to us from the email address of your account and we help you back in."),
       el("a", { class: "plain", href: SUPPORT_URL, target: "_blank" }, "Write to us")
     ));
   }
@@ -6340,7 +6860,7 @@ dialog h3 { margin: 20px 0 0; }
       "div",
       { class: "ways" },
       u.email && el("p", { class: "quiet" }, u.email),
-      el("h3", {}, "Passkeys"),
+      ...!PASSKEYS && !u.passkeys.length ? [] : [el("h3", {}, "Passkeys")],
       ...u.passkeys.length ? u.passkeys.map((k) => el("div", { class: "item" }, el("div", {}, el("p", {}, k.name), el("p", { class: "hint" }, `Added ${when(k.madeAt)}`)), (() => {
         const b = el("button", { type: "button", "aria-label": `Remove ${k.name}` }, "Remove");
         b.onclick = step(b, async () => {
@@ -6348,8 +6868,8 @@ dialog h3 { margin: 20px 0 0; }
           again();
         });
         return b;
-      })())) : [el("p", { class: "quiet" }, "None yet. A passkey signs you in without Apple or a password.")],
-      choice("", "Add a passkey", async () => {
+      })())) : !PASSKEYS ? [] : [el("p", { class: "quiet" }, "None yet. A passkey signs you in without Apple or a password.")],
+      PASSKEYS && choice("", "Add a passkey", async () => {
         await account.passkey();
         again();
         toast("Passkey added");
@@ -6361,7 +6881,7 @@ dialog h3 { margin: 20px 0 0; }
       u.password && el("button", { type: "button", class: "wide", onclick: passwordSheet }, "Change password"),
       choice("", "Sign out", async () => {
         await account.signOut();
-        $2("sheet").close();
+        $3("sheet").close();
         toast("Signed out. Your cameras stay on this phone");
       }),
       el("button", { type: "button", class: "plain wide", onclick: () => sheet(
@@ -6369,7 +6889,7 @@ dialog h3 { margin: 20px 0 0; }
         el(
           "div",
           {},
-          el("p", {}, "Your account, passkeys and saved camera setup are erased for good. The cameras set up on this phone stay."),
+          el("p", {}, "Your account and saved camera setup are erased for good. The cameras set up on this phone stay."),
           el("p", { class: "quiet" }, "A subscription keeps renewing until you cancel it in your phone's Settings." + (u.apple ? " You can also remove PTZ Remote there, under Sign in with Apple." : ""))
         ),
         "Delete account",
@@ -6393,7 +6913,7 @@ dialog h3 { margin: 20px 0 0; }
     const u = account.user;
     const save = async () => {
       await account.saveSetup(await ask("exportSetup"));
-      $2("sheet").close();
+      $3("sheet").close();
       toast("Your setup is saved to your account");
     };
     sheet("Camera setup", el(
@@ -6490,7 +7010,7 @@ dialog h3 { margin: 20px 0 0; }
     view = "setup";
     render();
     rewatch();
-    $2("setup").scrollTop = 0;
+    $3("setup").scrollTop = 0;
     discover();
   }
   async function addFound(list) {
@@ -6550,7 +7070,7 @@ dialog h3 { margin: 20px 0 0; }
       const any = l.cameras.length + l.ndi.length + l.obs.length;
       return [el("p", { class: "quiet" }, any ? "Everything on this network is set up." : DOCK || mode === "remote" ? "Nothing answered. The cameras and the OBS computer must be on the same network." : "Nothing answered. The phone, the cameras and the OBS computer must be on the same network. In OBS the WebSocket server must be on. If your phone asks to find devices on the local network, allow it.")];
     }
-    setTimeout(() => arrive($2("setup").querySelectorAll(".finds .item")), 0);
+    setTimeout(() => arrive($3("setup").querySelectorAll(".finds .item")), 0);
     return [
       el("div", { class: "head" }, el("h2", {}, "Found on this network"), f.cameras.length > 1 && el("button", { class: "plain", onclick: () => addFound(f.cameras) }, `Add all ${f.cameras.length} cameras`)),
       el(
@@ -6564,7 +7084,7 @@ dialog h3 { margin: 20px 0 0; }
     ];
   }
   function lookAround() {
-    if (!link?.scan || !S || !online || coach || finds.busy || document.hidden || !$2("welcome").hidden || $2("sheet").open || driving || S.obs.stream.active || S.obs.record.active || S.auto) return;
+    if (!link?.scan || !S || !online || coach || finds.busy || document.hidden || !$3("welcome").hidden || $3("sheet").open || driving || S.obs.stream.active || S.obs.record.active || S.auto) return;
     const age = Date.now() - finds.at;
     const lost = mode !== "demo" && (S.cameras.some((c) => c.host && c.status !== "online") || !S.cameras.length || !DOCK && !S.noObs && !S.obs.connected);
     if (!lost) finds.tries = 0;
@@ -6598,21 +7118,34 @@ dialog h3 { margin: 20px 0 0; }
       big.textContent = c;
     }, (e) => {
       big.textContent = "";
-      $2("sheet").querySelector(".err").textContent = e.message;
+      $3("sheet").querySelector(".err").textContent = e.message;
     });
   }
   async function goAway() {
     if (store.plan !== "studio") return openPlans("Control from anywhere is part of Studio");
     if (PREVIEW) return toast("This works in the installed app");
-    if (await saved.get("remote", null)) return sheet("From anywhere", el("div", { class: "ways" }, el("p", {}, "The app goes over the internet to your OBS computer, which must be on with OBS open."), el("button", { type: "button", class: "wide", onclick: () => pairPhone() }, "Use a new code")), "Connect", () => go("remote"));
+    if (await saved.get("remote", null)) return sheet("From anywhere", el("div", { class: "ways" }, el("p", {}, "The app goes over the internet to your computer. It must be on, with the helper or OBS open."), el("button", { type: "button", class: "wide", onclick: () => pairPhone() }, "Use a new code")), "Connect", () => go("remote"));
     pairPhone();
   }
   function pairPhone() {
     const code = el("input", { autocapitalize: "characters", autocorrect: "off", autocomplete: "off", placeholder: "ABCD-EFGH-JKLM", maxLength: 16 });
-    sheet("Control from anywhere", el("div", {}, el("p", { class: "quiet" }, "Do this once, before you travel. On the OBS computer open the PTZ Remote panel, Setup, Remote control, and turn it on. It shows a code."), field("Code", code)), "Connect", async () => {
+    sheet("Control from anywhere", el("div", {}, el("p", { class: "quiet" }, "Do this once, before you travel. On the computer, open PTZ Remote Helper and press Get code. Or open the PTZ Remote panel in OBS, then Setup, Remote control."), field("Code", code)), "Connect", async () => {
       saved.set("remote", await useCode(code.value));
       await new Promise((resolve) => setTimeout(resolve, 100));
       await go("remote");
+    });
+  }
+  async function offerSetup(l) {
+    if (mode !== "helper" && mode !== "remote") return;
+    if (l !== link || !online || !S || S.cameras.length || S.shots.length || $3("sheet").open || !$3("welcome").hidden) return;
+    const mine2 = await saved.get("setup", {});
+    const n = mine2.cameras?.length;
+    if (!n || await saved.get("copyAsked", false) || l !== link) return;
+    saved.set("copyAsked", true);
+    sheet("Copy your cameras?", el("p", {}, `The computer has no cameras yet. Copy ${n > 1 ? `the ${n} cameras` : "the camera"}, shots and OBS address from this phone?`), "Copy", async () => {
+      await ask("importSetup", { setup: mine2 });
+      if (mine2.obs?.host && !mine2.noObs) ask("saveObs", { host: mine2.obs.host, port: mine2.obs.port, password: mine2.obs.password, noPassword: !mine2.obs.password }).catch((e) => toast(e.message));
+      toast("Copied");
     });
   }
   async function useHelper(host) {
@@ -6726,7 +7259,7 @@ dialog h3 { margin: 20px 0 0; }
         saved.set("camera", current);
       }
       rewatch();
-    }, { extra: c && el("button", { type: "button", class: "plain wide", onclick: () => sheet(`Remove ${c.name}?`, el("p", {}, "Its shots and preset pictures go too. Positions saved inside the camera stay there."), "Remove camera", () => ask("deleteCamera", { id: c.id }), { danger: true }) }, "Remove camera") });
+    }, { extra: c && el("div", {}, el("button", { type: "button", class: "wide", onclick: () => matchJoystick(c) }, "Use joystick presets"), el("button", { type: "button", class: "plain wide", onclick: () => sheet(`Remove ${c.name}?`, el("p", {}, "Its shots and preset pictures go too. Positions saved inside the camera stay there."), "Remove camera", () => ask("deleteCamera", { id: c.id }), { danger: true }) }, "Remove camera")) });
   }
   function editShot(s) {
     const mine2 = openCams();
@@ -6802,9 +7335,31 @@ dialog h3 { margin: 20px 0 0; }
     node.style.setProperty("--turn", Math.atan2(x, -y) * 180 / Math.PI + "deg");
     node.style.setProperty("--push", Math.min(1, Math.hypot(x, y) * 1.15).toFixed(2));
   }
+  var thumbs_ = {};
   function handle(node, onMove) {
     let id = null;
     const knob = node.querySelector("i");
+    let held = false;
+    thumbs_[node.id] = (e) => {
+      held = e.held;
+      if (!held) {
+        node.style.setProperty("--push", 0);
+        onMove(0, 0);
+        clearTimeout(queued);
+        queued = 0;
+        return drive();
+      }
+      if (node.id === "stick") lean(node, e.x, e.y);
+      onMove(e.x, -e.y);
+      soon();
+    };
+    releases.push(() => {
+      if (held) {
+        thumbs_[node.id]({ held: false });
+        Lan.glassLetGo().catch(() => {
+        });
+      }
+    });
     const up = () => {
       if (id === null) return;
       id = null;
@@ -6853,15 +7408,15 @@ dialog h3 { margin: 20px 0 0; }
     });
     releases.push(up);
   }
-  handle($2("stick"), (x, y) => {
+  handle($3("stick"), (x, y) => {
     move.pan = paced(curve(x), 0.04);
     move.tilt = paced(curve(y), 0.05);
   });
-  handle($2("zoom"), (x, y) => {
+  handle($3("zoom"), (x, y) => {
     move.zoom = paced(curve(y), 0.01);
   });
   function hold(id, on) {
-    const b = $2(id);
+    const b = $3(id);
     const stop = () => {
       if (move.focus) {
         move.focus = 0;
@@ -6878,7 +7433,7 @@ dialog h3 { margin: 20px 0 0; }
   hold("near", -0.4);
   hold("far", 0.4);
   var KEYS = { ArrowLeft: ["pan", -1], ArrowRight: ["pan", 1], ArrowUp: ["tilt", 1], ArrowDown: ["tilt", -1], "+": ["zoom", 1], "=": ["zoom", 1], "-": ["zoom", -1] };
-  for (const n of [$2("stick"), $2("zoom")]) {
+  for (const n of [$3("stick"), $3("zoom")]) {
     n.addEventListener("keydown", (e) => {
       const k = KEYS[e.key];
       if (!k) return;
@@ -6899,10 +7454,10 @@ dialog h3 { margin: 20px 0 0; }
     n.addEventListener("blur", off);
   }
   {
-    const cover = $2("lockScreen");
+    const cover = $3("lockScreen");
     const b = cover.firstElementChild;
     let timer;
-    $2("lockBtn").onclick = () => {
+    $3("lockBtn").onclick = () => {
       release();
       cover.hidden = false;
       buzz();
@@ -6946,7 +7501,7 @@ dialog h3 { margin: 20px 0 0; }
       later();
     }
     requestAnimationFrame(readPad);
-    if (document.hidden || $2("sheet").open || !$2("welcome").hidden || locked("pro")) return padOff();
+    if (document.hidden || $3("sheet").open || !$3("welcome").hidden || locked("pro")) return padOff();
     const now = [p.axes[0], p.axes[1], p.axes[3]].map(dead);
     const [x, y, z] = now;
     if (x || y || z) {
@@ -6964,7 +7519,7 @@ dialog h3 { margin: 20px 0 0; }
     if (hit(4) || hit(5)) {
       const all = openCams();
       const i = all.indexOf(c) + (hit(5) ? 1 : -1);
-      if (all[i]) $2("tabs").children[i].click();
+      if (all[i]) $3("tabs").children[i].click();
     }
     ;
     [12, 15, 13, 14].forEach((b, i) => {
@@ -6990,9 +7545,9 @@ dialog h3 { margin: 20px 0 0; }
   addEventListener("gamepadconnected", () => {
     if (!pad) readPad();
   });
-  $2("glideBtn").onclick = glideSheet;
+  $3("glideBtn").onclick = glideSheet;
   {
-    const s = $2("stage");
+    const s = $3("stage");
     let id = null;
     let x0 = 0;
     let dx = 0;
@@ -7029,7 +7584,7 @@ dialog h3 { margin: 20px 0 0; }
     s.addEventListener("pointercancel", end);
   }
   {
-    const n = $2("nav");
+    const n = $3("nav");
     let id = null;
     let x0;
     let far2 = false;
@@ -7051,7 +7606,7 @@ dialog h3 { margin: 20px 0 0; }
         } catch {
         }
       }
-      const p = $2("pill");
+      const p = $3("pill");
       const r = n.getBoundingClientRect();
       const w = p.offsetWidth;
       p.classList.add("drag");
@@ -7060,7 +7615,7 @@ dialog h3 { margin: 20px 0 0; }
     const end = (e) => {
       if (e.pointerId !== id) return;
       id = null;
-      $2("pill").classList.remove("drag");
+      $3("pill").classList.remove("drag");
       if (!far2) return;
       const b = at(e.clientX);
       far2 = false;
@@ -7070,13 +7625,13 @@ dialog h3 { margin: 20px 0 0; }
     n.addEventListener("pointerup", end);
     n.addEventListener("pointercancel", end);
   }
-  $2("af").onclick = () => cam() && tap("focusAuto", { camera: cam().id, on: cam().focusMode !== "auto" });
-  $2("picture").onclick = pictureSheet;
-  $2("lensBtn").onclick = () => {
+  $3("af").onclick = () => cam() && tap("focusAuto", { camera: cam().id, on: cam().focusMode !== "auto" });
+  $3("picture").onclick = pictureSheet;
+  $3("lensBtn").onclick = () => {
     lens = !lens;
     render();
   };
-  for (const b of $2("speed").children) b.onclick = () => {
+  for (const b of $3("speed").children) b.onclick = () => {
     speed2 = +b.dataset.s;
     saved.set("speed", speed2);
     render();
@@ -7101,13 +7656,13 @@ dialog h3 { margin: 20px 0 0; }
     document.documentElement.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
     if (kb > 80) requestAnimationFrame(() => {
       const f = document.activeElement;
-      if (f?.matches?.("input") && $2("sheet").contains(f)) f.scrollIntoView({ block: "center" });
+      if (f?.matches?.("input") && $3("sheet").contains(f)) f.scrollIntoView({ block: "center" });
     });
     else scrollTo(0, 0);
   };
   vv?.addEventListener("resize", fit);
-  $2("sheet").addEventListener("click", (e) => {
-    if (e.target === $2("sheet") && !$2("sheet").querySelector(".main[type=submit], input")) $2("sheet").close();
+  $3("sheet").addEventListener("click", (e) => {
+    if (e.target === $3("sheet") && !$3("sheet").querySelector(".main[type=submit], input")) $3("sheet").close();
   });
   document.addEventListener("contextmenu", (e) => {
     if (!e.target.closest("input")) e.preventDefault();
@@ -7129,7 +7684,7 @@ dialog h3 { margin: 20px 0 0; }
     Lan.keepAwake({ on: true }).catch(() => {
     });
     App.addListener("backButton", () => {
-      if ($2("sheet").open) $2("sheet").close();
+      if ($3("sheet").open) $3("sheet").close();
       else if (view !== "camera") {
         release();
         view = "camera";
@@ -7144,7 +7699,7 @@ dialog h3 { margin: 20px 0 0; }
   }
   var HUES = ["#4b86ff", "#ff9440", "#a274ff", "#ff7db4"];
   function welcome() {
-    const w = $2("welcome");
+    const w = $3("welcome");
     let stop = () => {
     };
     const leave = () => {
@@ -7192,13 +7747,13 @@ dialog h3 { margin: 20px 0 0; }
       let id = null;
       let touched = false;
       let hue = 0;
-      let last = 0;
+      let last2 = 0;
       let run = true;
       const calm2 = matchMedia("(prefers-reduced-motion: reduce)").matches;
       const tick = (t) => {
         if (!run) return;
-        const dt = Math.min(0.05, (t - last) / 1e3);
-        last = t;
+        const dt = Math.min(0.05, (t - last2) / 1e3);
+        last2 = t;
         if (!touched && !calm2) {
           c.pan = Math.sin(t / 2600) * 0.34;
           c.tilt = Math.sin(t / 3700) * 0.22;
@@ -7265,7 +7820,7 @@ dialog h3 { margin: 20px 0 0; }
         ),
         el("div", { class: "fill" }),
         el("div", { class: "ways" }, ...ways(() => {
-          if ($2("sheet").open) $2("sheet").close();
+          if ($3("sheet").open) $3("sheet").close();
           next();
         })),
         el("p", { class: "err", role: "alert" })
@@ -7334,23 +7889,23 @@ dialog h3 { margin: 20px 0 0; }
       { on: "top", view: "sound", title: "Go live and record", text: "These two stay on every screen. Stopping always asks you first." },
       { on: "setup", find: ".setupTop", view: "setup", title: "Your own cameras", text: DOCK ? "Your cameras are found from here. OBS is already connected." : "At your venue, join the same network and find your cameras and OBS from here.", last: true }
     ];
-    const card2 = $2("coach");
-    const ring = $2("ring");
+    const card2 = $3("coach");
+    const ring = $3("ring");
     let i = 0;
     let timer;
     let ok = false;
-    const place2 = () => {
+    const place3 = () => {
       const s = STEPS[i];
-      const t = s.find && $2(s.on).querySelector(s.find) || $2(s.on);
+      const t = s.find && $3(s.on).querySelector(s.find) || $3(s.on);
       const r = t.getBoundingClientRect();
       const top = Math.max(4, r.top - 6);
       const left = Math.max(4, r.left - 6);
       Object.assign(ring.style, { top: top + "px", left: left + "px", width: Math.min(innerWidth - 4, r.right + 6) - left + "px", height: Math.min(innerHeight - 4, r.bottom + 6) - top + "px" });
-      ring.hidden = $2("sheet").open || !r.width;
-      card2.hidden = $2("sheet").open;
+      ring.hidden = $3("sheet").open || !r.width;
+      card2.hidden = $3("sheet").open;
       const h = card2.offsetHeight;
       const w = card2.offsetWidth;
-      const floor = $2("nav").getBoundingClientRect().top - 10;
+      const floor = $3("nav").getBoundingClientRect().top - 10;
       const y = r.bottom + 16 + h <= floor ? r.bottom + 16 : r.top - 16 - h >= 8 ? r.top - 16 - h : floor - h;
       card2.style.top = Math.max(8, y) + "px";
       card2.style.left = Math.min(innerWidth - w - 12, Math.max(12, r.left + r.width / 2 - w / 2)) + "px";
@@ -7379,7 +7934,7 @@ dialog h3 { margin: 20px 0 0; }
         render();
         rewatch();
       }
-      if (s.find) $2(s.on).querySelector(s.find)?.scrollIntoView({ block: s.last ? "start" : "nearest" });
+      if (s.find) $3(s.on).querySelector(s.find)?.scrollIntoView({ block: s.last ? "start" : "nearest" });
       card2.className = "";
       card2.replaceChildren(
         el("h2", {}, s.title),
@@ -7395,7 +7950,7 @@ dialog h3 { margin: 20px 0 0; }
           } }, s.did ? "Skip" : "Next")
         )
       );
-      place2();
+      place3();
     };
     coach = {
       heard(op, args) {
@@ -7409,9 +7964,9 @@ dialog h3 { margin: 20px 0 0; }
     };
     render();
     show2();
-    timer = setInterval(place2, 120);
+    timer = setInterval(place3, 120);
   }
-  var splash = $2("splash");
+  var splash = $3("splash");
   function closeSplash() {
     if (splash.classList.contains("away")) return;
     splash.classList.add("away");
@@ -7422,12 +7977,61 @@ dialog h3 { margin: 20px 0 0; }
     splash.onclick = closeSplash;
     setTimeout(closeSplash, matchMedia("(prefers-reduced-motion: reduce)").matches ? 700 : 1950);
   }
+  var TINT = ["#4b86ff", "#ff9440", "#a274ff", "#ff7db4", "#42cdf8", "#dfc9a4"];
+  var ICONS = { camera: "dot.viewfinder", scenes: "square.grid.2x2.fill", sound: "slider.vertical.3", setup: "gearshape.fill" };
+  function glassState() {
+    const c = cam();
+    const obs = S?.obs;
+    const live = !!obs?.stream.active;
+    const rec = !!obs?.record.active;
+    const tint = TINT[+tone(c?.id).slice(1)];
+    const ready = !!S && online && obs.connected;
+    const hands = !$3("hands").classList.contains("idle");
+    return {
+      tabs: { at: navKeys.find((b) => b.getAttribute("aria-current") === "true")?.dataset.go || "camera", tint, items: navKeys.filter((b) => b.offsetParent).map((b) => ({ id: b.dataset.go, title: b.textContent.trim(), icon: ICONS[b.dataset.go], dot: b.classList.contains("new") })) },
+      buttons: {
+        live: { title: $3("stream").textContent, icon: live ? "stop.fill" : "play.fill", on: live, tint: "#ff3434", enabled: ready },
+        record: { title: $3("record").textContent, icon: rec ? "stop.fill" : "circle.fill", on: rec, tint: "#ff3434", enabled: ready, label: rec ? "Stop recording" : "Start recording" },
+        lock: { icon: "lock.fill", label: "Lock the screen against accidental touches" },
+        lens: { title: $3("lensBtn").textContent },
+        glide: { title: c?.glide ? "Stop" : "Glide", icon: c?.glide ? "stop.fill" : "arrow.up.left.and.down.right.magnifyingglass", on: !!c?.glide, tint, menu: !c?.glide && !locked("pro") }
+      },
+      speed: { at: [...$3("speed").children].findIndex((b) => +b.dataset.s === speed2) },
+      stick: { tint, show: hands },
+      zoom: { tint, show: hands }
+    };
+  }
+  var press = (id) => () => $3(id).click();
+  var glassHands = {
+    tab: (e) => navKeys.find((b) => b.dataset.go === e.tab)?.onclick(),
+    live: press("stream"),
+    record: press("record"),
+    lock: press("lockBtn"),
+    lens: press("lensBtn"),
+    glide: (e) => e.way === void 0 ? glideSheet() : tap("glide", { camera: cam().id, seconds: e.seconds, ...WAYS[e.way][1] }),
+    speed: (e) => $3("speed").children[e.at]?.click(),
+    stick: (e) => thumbs_.stick(e),
+    zoom: (e) => thumbs_.zoom(e)
+  };
+  var NEWS = "1.1";
+  function news() {
+    sheet("New in this version", el(
+      "div",
+      { class: "news" },
+      ...[
+        ["Smooth live picture", "About three times as many pictures a second, and it gives way when OBS is busy."],
+        ["Your joystick's presets", "Use the positions that are already saved in your cameras, with a picture on every button."],
+        ["Quick at home", "A phone paired for control from anywhere now connects directly on the same network. Update the computer helper too."]
+      ].map(([t, d]) => el("div", {}, el("h3", {}, t), el("p", { class: "quiet" }, d)))
+    ));
+  }
   async function boot() {
     store = PREVIEW || DOCK ? pretendPurchases(() => render()) : storePurchases(await saved.get("plan", "free"), (p) => {
       saved.set("plan", p);
       if (p !== "studio" && (mode === "helper" || mode === "remote")) go("direct");
       render();
     });
+    if (native) startGlass(glassState, glassHands);
     speed2 = await saved.get("speed", 0.55);
     if (DOCK) {
       current = await saved.get("camera", null);
@@ -7448,10 +8052,12 @@ dialog h3 { margin: 20px 0 0; }
       await Promise.race([account.start(), new Promise((resolve) => setTimeout(resolve, 700))]);
     }
     store.start();
-    const last = await saved.get("mode", "direct");
-    await go((last === "helper" || last === "remote") && store.plan === "studio" ? last : "direct");
+    const last2 = await saved.get("mode", "direct");
+    await go((last2 === "helper" || last2 === "remote") && store.plan === "studio" ? last2 : "direct");
     current = await saved.get("camera", null);
     if (!await saved.get("started", false)) welcome();
+    else if (await saved.get("seen", "") !== NEWS) news();
+    saved.set("seen", NEWS);
     render();
   }
   boot();
